@@ -1,0 +1,33 @@
+-- Banco D1 do contador de jogos (Symbolic Machine)
+
+CREATE TABLE IF NOT EXISTS games (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT    NOT NULL,
+  norm        TEXT    NOT NULL UNIQUE,        -- nome normalizado, pra achar duplicata
+  steam_appid INTEGER UNIQUE,                 -- null pra jogo fora da Steam
+  thread_id   TEXT,                           -- post no fórum (null = ainda não publicado)
+  dirty       INTEGER NOT NULL DEFAULT 0,     -- 1 = o post precisa ser atualizado
+  created_by  TEXT,
+  created_at  INTEGER NOT NULL
+);
+
+-- status: joga | quer | fora   (fora = a pessoa clicou em Sair; nada automático sobrescreve)
+-- source: manual | perfil | steam   (só linhas 'steam' são apagadas/reescritas pela sincronização)
+CREATE TABLE IF NOT EXISTS entries (
+  game_id    INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+  user_id    TEXT    NOT NULL,
+  status     TEXT    NOT NULL CHECK (status IN ('joga','quer','fora')),
+  source     TEXT    NOT NULL CHECK (source IN ('manual','perfil','steam')),
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (game_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS entries_user ON entries(user_id);
+
+CREATE TABLE IF NOT EXISTS steam_links (
+  user_id    TEXT PRIMARY KEY,
+  steam_id   TEXT NOT NULL,
+  steam_name TEXT,
+  linked_at  INTEGER NOT NULL,
+  last_sync  INTEGER NOT NULL DEFAULT 0,
+  private    INTEGER NOT NULL DEFAULT 0      -- 1 = perfil/biblioteca da Steam fechada
+);

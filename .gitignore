@@ -1,0 +1,28 @@
+# --- segredos ---
+bot-secret.txt
+client-secret.txt
+*secret*.txt
+*token*.txt
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+
+# --- dados de gente do servidor (IDs, nomes, mensagens) ---
+discord/
+seed/perfis.json
+seed/seed.sql
+
+# --- gerado pelo wrangler / node ---
+.wrangler/
+node_modules/
+package-lock.json
+
+# --- sistema / editor ---
+.obsidian/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- config com os IDs do seu servidor (copie de wrangler.example.toml) ---
+wrangler.toml

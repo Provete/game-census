@@ -1,0 +1,27 @@
+name = "game-census"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# De hora em hora (minuto 17): sincroniza Steam vencida e atualiza posts pendentes
+[triggers]
+crons = ["17 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "game-census"
+database_id = "COLE_AQUI_O_ID_QUE_O_WRANGLER_MOSTRAR"
+
+[vars]
+DISCORD_APP_ID   = "COLE_AQUI_O_APPLICATION_ID"
+GUILD_ID         = "COLE_AQUI_O_ID_DO_SERVIDOR"
+FORUM_CHANNEL_ID = "COLE_AQUI_O_ID_DO_FORUM"
+MIN_AUTO_POST    = "2"   # jogo só da Steam precisa de 2+ pessoas; jogo do perfil e /jogo adicionar sempre ganham post
+MIN_STEAM_HOURS  = "2"   # horas mínimas na Steam pra contar como "joga"
+SYNC_EVERY_HOURS = "24"
+
+# Segredos (não ficam aqui; rodar uma vez cada):
+#   npx wrangler secret put DISCORD_PUBLIC_KEY
+#   npx wrangler secret put DISCORD_BOT_TOKEN
+#   npx wrangler secret put DISCORD_CLIENT_SECRET
+#   npx wrangler secret put STEAM_API_KEY
+#   npx wrangler secret put STATE_SECRET      (qualquer texto longo aleatório)
