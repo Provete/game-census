@@ -1,0 +1,149 @@
+# game-census
+
+Bot de Discord que mantém um **censo de quem joga o quê** no servidor: um canal fórum com um post por jogo, um contador de quem tem e de quem quer, e botões para cada pessoa se marcar. Quem vincular a Steam é contado sozinho.
+
+Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC ligado nem de servidor: o bot recebe as interações do Discord por HTTP e só "acorda" quando alguém clica ou usa um comando, além de um ciclo de hora em hora.
+
+## Como funciona
+
+- **Um post por jogo** no fórum. A prévia na lista já mostra o contador (`■ 5 têm · ◩ 2 querem`), e dentro do post ficam os nomes e a capa da Steam.
+- **Botões** em cada post: **■ Tenho**, **◩ Quero** e **□ Sair**. O que a pessoa marca à mão sempre vence a sincronização automática.
+- **Steam**: cada pessoa autoriza uma vez (OAuth do Discord com o escopo `connections`). O bot descobre a conta Steam conectada, conta os jogos com 2h ou mais e põe a wishlist em "quer". Depois disso, ressincroniza sozinho uma vez por dia. O perfil Steam precisa estar com os detalhes de jogos públicos.
+- **Quando um jogo ganha post:**
+  - jogo criado com `/jogo adicionar`: sempre;
+  - jogo vindo da contagem inicial (seed): sempre;
+  - jogo vindo só da Steam: quando 2 pessoas ou mais têm ou querem (`MIN_AUTO_POST`). Sem isso, cada vínculo despejaria a biblioteca inteira da pessoa no fórum.
+
+### Comandos
+
+| Comando | O que faz |
+|---|---|
+| `/jogo adicionar <nome>` | Cria o post do jogo. O autocomplete sugere jogos da Steam e aceita jogos de fora dela. Se o jogo já existe, aponta para o post. |
+| `/jogo quem <nome>` | Marca todo mundo que tem o jogo, para chamar para jogar. |
+| `/jogo lista` | Os 25 jogos com mais gente. |
+| `/steam vincular` | Manda o link de autorização (só para quem pediu). |
+| `/steam sincronizar` | Atualiza a sua Steam agora. |
+| `/steam desvincular` | Tira da contagem tudo que veio da sua Steam. O que você marcou à mão fica. |
+| `/painel-steam` | Posta no canal uma mensagem fixa com o botão "Vincular Steam". Só aparece para quem pode gerenciar o servidor. |
+
+## Instalação
+
+Precisa do **Node.js** e de uma conta grátis no **Cloudflare**. Todos os comandos rodam dentro desta pasta.
+
+### 1. Discord
+
+1. Crie uma aplicação em [discord.com/developers/applications](https://discord.com/developers/applications) e adicione o bot ao servidor com os escopos `bot` e `applications.commands`.
+2. No servidor, crie um **canal fórum** para o censo.
+3. Copie `wrangler.example.toml` para `wrangler.toml` e preencha:
+   - `DISCORD_APP_ID`: *General Information → Application ID*;
+   - `GUILD_ID`: ID do servidor (clique direito no servidor → Copiar ID, com o modo desenvolvedor ligado);
+   - `FORUM_CHANNEL_ID`: ID do canal fórum.
+
+   O `wrangler.toml` está no `.gitignore`, então os seus IDs não vão para o repositório.
+
+### 2. Banco
+
+```
+npx wrangler login
+npx wrangler d1 create game-census
+```
+Cole o `database_id` que aparecer no `wrangler.toml` e mantenha `binding = "DB"`. Depois:
+```
+npx wrangler d1 execute game-census --remote --file schema.sql
+```
+
+### 3. Segredos
+
+O wrangler pede o valor de cada um no terminal. Nunca coloque segredo em arquivo do repositório.
+
+```
+npx wrangler secret put DISCORD_PUBLIC_KEY
+npx wrangler secret put DISCORD_BOT_TOKEN
+npx wrangler secret put DISCORD_CLIENT_SECRET
+npx wrangler secret put STEAM_API_KEY
+npx wrangler secret put STATE_SECRET
+```
+
+| Segredo | Onde pegar |
+|---|---|
+| `DISCORD_PUBLIC_KEY` | *General Information → Public Key*. |
+| `DISCORD_BOT_TOKEN` | *Bot → Reset Token*. Só aparece uma vez. |
+| `DISCORD_CLIENT_SECRET` | *OAuth2 → Reset Secret*. |
+| `STEAM_API_KEY` | [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey). Uma chave só, a de quem hospeda o bot. A conta precisa ter o Steam Guard no celular e não pode ser limitada. Os membros não precisam de chave. |
+| `STATE_SECRET` | Qualquer texto aleatório comprido. Serve para assinar o link de vínculo da Steam. |
+
+Para gerar o `STATE_SECRET` sem ele aparecer na tela:
+- PowerShell: `-join ((48..57)+(97..122) | Get-Random -Count 40 | % {[char]$_}) | npx wrangler secret put STATE_SECRET`
+- nushell: `random chars --length 40 | npx wrangler secret put STATE_SECRET`
+- bash: `openssl rand -hex 20 | npx wrangler secret put STATE_SECRET`
+
+### 4. Publicar
+
+```
+npx wrangler deploy
+```
+Na primeira vez, ele pede para escolher um subdomínio `workers.dev`. No fim, mostra a URL do bot.
+
+### 5. Ligar no Discord
+
+No Developer Portal:
+- *General Information → Interactions Endpoint URL*: a URL do deploy. Se salvar sem erro, a assinatura está certa.
+- *OAuth2 → Redirects*: `<URL>/oauth/callback`.
+
+Registre os comandos no servidor:
+```
+# PowerShell
+$env:DISCORD_BOT_TOKEN="o token"; node register-commands.mjs <APPLICATION_ID> <GUILD_ID>
+
+# nushell (o token não aparece na tela)
+$env.DISCORD_BOT_TOKEN = (input -s "token: ")
+node register-commands.mjs <APPLICATION_ID> <GUILD_ID>
+```
+Tem que sair `200 /jogo /steam /painel-steam`.
+
+### 6. Permissões do fórum
+
+Em *Editar canal → Permissões* no fórum do censo:
+- **cargo do bot**: Ver canal, Criar postagens, Enviar mensagens em postagens, Gerenciar postagens (para desarquivar posts antigos), Ler histórico, Inserir links;
+- **@everyone**: negar *Criar postagens*, para todo jogo entrar pelo `/jogo adicionar`, já com os botões. Mantenha "Enviar mensagens em postagens" liberado para o pessoal conversar dentro dos posts.
+
+## Contagem inicial (opcional)
+
+Para começar com o fórum já preenchido, monte `seed/perfis.json` com os jogos de cada membro (o formato está em `seed/make-seed.mjs`) e rode:
+```
+node seed/make-seed.mjs
+npx wrangler d1 execute game-census --remote --file seed/seed.sql
+```
+Os dois arquivos ficam fora do Git porque têm IDs e nomes de pessoas.
+
+## Configuração (`[vars]` no `wrangler.toml`)
+
+| Variável | Padrão | O que é |
+|---|---|---|
+| `MIN_AUTO_POST` | `2` | Pessoas necessárias para um jogo vindo só da Steam ganhar post. |
+| `MIN_STEAM_HOURS` | `2` | Horas mínimas na Steam para contar como "tem". |
+| `SYNC_EVERY_HOURS` | `24` | De quanto em quanto tempo a Steam de cada pessoa é ressincronizada. |
+
+## Limites do plano grátis
+
+Cada execução do Worker pode fazer até 50 chamadas externas e 50 consultas ao D1. O bot controla esse orçamento sozinho e deixa o resto para o ciclo seguinte. Na prática, são até 3 sincronizações de Steam por hora (cerca de 70 pessoas por dia) e uns 10 posts novos por hora, por causa do limite do Discord para criar tópicos.
+
+## Testes
+
+```
+node --no-warnings test/run.mjs
+```
+Roda tudo localmente, com D1, Discord e Steam simulados: assinatura, comandos, botões, OAuth, sincronização e o ciclo de hora em hora.
+
+## Estrutura
+
+```
+src/index.js            o Worker (interações, OAuth, Steam, cron)
+schema.sql              tabelas do D1
+register-commands.mjs   registra os comandos no servidor
+seed/make-seed.mjs      gera o seed a partir de perfis.json
+test/                   testes locais
+wrangler.example.toml   modelo de configuração
+```
+
+Os textos que aparecem para os membros estão em português, em `src/index.js`.
