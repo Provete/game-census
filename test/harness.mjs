@@ -41,6 +41,13 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.includes('/messages/') && init.method === 'PATCH') { globalThis.lastPatch = JSON.parse(init.body); return ok({}); }
   if (url.includes('GetOwnedGames')) { const sid = new URL(url).searchParams.get('steamid'); return ok({ response: steamLib[sid] ? { games: steamLib[sid] } : {} }); }
   if (url.includes('GetWishlist')) return ok({ response: { items: [{ appid: 1086940 }, { appid: 570 }] } });
+  if (url.includes('appdetails')) {
+    const id = Number(new URL(url).searchParams.get('appids'));
+    const cats = { 570: [{ id: 1, description: 'Multi-player' }], 413150: [{ id: 2, description: 'Single-player' }, { id: 9, description: 'Co-op' }],
+      1086940: [{ id: 2, description: 'Single-player' }, { id: 38, description: 'Online Co-op' }], 999: [{ id: 2, description: 'Single-player' }, { id: 22, description: 'Steam Achievements' }] }[id];
+    return ok({ [id]: cats ? { success: true, data: { categories: cats } } : { success: false } });
+  }
+  if (init.method === 'DELETE' && url.includes('/channels/')) { globalThis.deleted = (globalThis.deleted ?? []).concat(url.split('/').pop()); return new Response(null, { status: 204 }); }
   if (url.includes('storesearch')) return ok({ items: [{ type: 'app', id: 1086940, name: "Baldur's Gate 3" }] });
   if (url.includes('/oauth2/token')) return ok({ access_token: 'at' });
   if (url.endsWith('/users/@me')) return ok({ id: globalThis.oauthUser });

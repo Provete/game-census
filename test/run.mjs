@@ -54,6 +54,7 @@ console.log('  U1:', html.match(/<b>.*$/m)[0].replace(/<[^>]+>/g, ''));
 globalThis.oauthUser = 'U2'; globalThis.oauthSteam = '7656B';
 await get(`/oauth/callback?code=c&state=${state}`); await flush();
 
+await cron(); await flush(); await cron(); await flush(); // classifica e publica o que veio da Steam
 const tally = () => db.prepare(`
   SELECT g.name, g.thread_id IS NOT NULL AS post,
     group_concat(CASE WHEN e.status='joga' THEN e.user_id||'('||e.source||')' END) joga,
@@ -64,7 +65,7 @@ console.table(tally());
 const t = Object.fromEntries(tally().map((x) => [x.name, x]));
 assert.equal(t['Dota 2'].post, 1, 'Dota tem 2 pessoas → publica sozinho');
 assert.equal(t['Stardew Valley'].joga, 'U1(steam)', 'U2 tem 1h40 → não conta');
-assert.equal(t['Stardew Valley'].post, 0, '1 pessoa só → sem post');
+assert.equal(t['Stardew Valley'].post, 0, '1 pessoa só via Steam → sem post');
 assert.ok(!t['Jogo Nunca Aberto'], '0h não cria jogo');
 assert.equal(t["Baldur's Gate 3"].fora, 'U1', 'Sair manual não é sobrescrito pela wishlist');
 assert.match(t["Baldur's Gate 3"].quer, /U2\(manual\)/);
@@ -87,6 +88,22 @@ r = await send(cmd('jogo', 'lista', null, 'U9')); console.log('  /jogo lista:\n'
 db.prepare(`UPDATE steam_links SET last_sync = 0`).run();
 calls.length = 0; await cron(); await flush();
 console.log('✓ cron rodou,', calls.length, 'requisições externas');
+// painel + botão fixo
+r = await send({ type: 2, ...member('U1'), data: { name: 'painel-steam' } });
+assert.equal(r.data.components[0].components[0].custom_id, 'steam:link');
+r = await send({ type: 3, ...member('U7'), data: { custom_id: 'steam:link' } });
+assert.equal(r.data.flags, 64); assert.match(r.data.components[0].components[0].url, /oauth2\/authorize/);
+console.log('✓ /painel-steam posta o botão; clicar devolve o link só pra quem clicou');
+// filtro de multiplayer
+r = await send(cmd('jogo', 'adicionar', 's:999:AdVenture Capitalist', 'U1')); await flush();
+assert.match(globalThis.lastFollowup.content, /só single player/);
+assert.equal(db.prepare(`SELECT COUNT(*) n FROM games WHERE steam_appid = 999`).get().n, 0);
+console.log('✓ /jogo adicionar recusa jogo só single player:', globalThis.lastFollowup.content);
+db.prepare(`INSERT INTO games (name, norm, steam_appid, thread_id, created_at) VALUES ('Solo Velho', 'solo velho', 999, 'T-SOLO', 0)`).run();
+globalThis.deleted = []; await cron(); await flush(); await cron(); await flush();
+assert.ok(globalThis.deleted.includes('T-SOLO'), 'post de jogo single player foi apagado');
+assert.equal(db.prepare(`SELECT thread_id FROM games WHERE norm = 'solo velho'`).get().thread_id, null);
+console.log('✓ post já publicado de jogo só single player é apagado no ciclo');
 console.log('\nTUDO OK');
 
 // seed dos perfis + cron publica quem tem 2+ e busca capa
@@ -95,3 +112,8 @@ db.exec(readFileSync(new URL('../seed/seed.sql', import.meta.url), 'utf8'));
 calls.length = 0; await cron(); await flush();
 const pub = db.prepare(`SELECT name, steam_appid FROM games WHERE thread_id IS NOT NULL ORDER BY id`).all();
 console.log(`✓ seed: ${pub.length} posts no total depois do cron, ${calls.filter(c=>c.startsWith('POST')).length} criados agora`);
+calls.length = 0; for (let i = 0; i < 10; i++) { await cron(); await flush(); }
+const ghpc = db.prepare(`SELECT thread_id FROM games WHERE norm = 'gunner heat pc'`).get();
+const sv = db.prepare(`SELECT thread_id FROM games WHERE norm = 'stardew valley'`).get();
+assert.ok(ghpc.thread_id, 'GHPC (perfil, 1 pessoa) ganha post'); assert.ok(!sv.thread_id, 'Stardew (só Steam, 1 pessoa) continua sem post');
+console.log('✓ jogo de perfil com 1 pessoa publica; jogo só da Steam com 1 pessoa não');

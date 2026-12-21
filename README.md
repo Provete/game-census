@@ -9,6 +9,7 @@ Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC l
 - **Um post por jogo** no fórum. A prévia na lista já mostra o contador (`■ 5 têm · ◩ 2 querem`), e dentro do post ficam os nomes e a capa da Steam.
 - **Botões** em cada post: **■ Tenho**, **◩ Quero** e **□ Sair**. O que a pessoa marca à mão sempre vence a sincronização automática.
 - **Steam**: cada pessoa autoriza uma vez (OAuth do Discord com o escopo `connections`). O bot descobre a conta Steam conectada, conta os jogos com 2h ou mais e põe a wishlist em "quer". Depois disso, ressincroniza sozinho uma vez por dia. O perfil Steam precisa estar com os detalhes de jogos públicos.
+- **Só jogos com multiplayer.** O bot consulta as categorias de cada jogo na loja da Steam (online, LAN, co-op, PvP, split screen, MMO). Jogo só single player não ganha post, e se já tiver um, o post é apagado. Jogos que não estão na Steam (LoL, Minecraft, Roblox) passam, porque não dá para checar.
 - **Quando um jogo ganha post:**
   - jogo criado com `/jogo adicionar`: sempre;
   - jogo vindo da contagem inicial (seed): sempre;
@@ -50,6 +51,11 @@ npx wrangler d1 create game-census
 Cole o `database_id` que aparecer no `wrangler.toml` e mantenha `binding = "DB"`. Depois:
 ```
 npx wrangler d1 execute game-census --remote --file schema.sql
+```
+
+Se o seu banco foi criado antes do filtro de multiplayer, rode também (uma vez só):
+```
+npx wrangler d1 execute game-census --remote --file migrations/0002_multiplayer.sql
 ```
 
 ### 3. Segredos
@@ -141,6 +147,7 @@ Roda tudo localmente, com D1, Discord e Steam simulados: assinatura, comandos, b
 ```
 src/index.js            o Worker (interações, OAuth, Steam, cron)
 schema.sql              tabelas do D1
+migrations/             mudanças no banco para quem já tinha instalado
 register-commands.mjs   registra os comandos no servidor
 seed/make-seed.mjs      gera o seed a partir de perfis.json
 test/                   testes locais

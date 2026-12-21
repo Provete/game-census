@@ -167,17 +167,33 @@ async function refresh(env, b, game, rows) {
 async function processDirty(env, b) {
   if (!b.canQuery(3) || !b.canFetch(1)) return 0;
   const { minAutoPost } = cfg(env);
+
+  // 1) Jogo que a Steam diz ser só single player: apaga o post.
+  const singles = await all(env, b,
+    `SELECT id, thread_id FROM games WHERE thread_id IS NOT NULL AND mp = 0 LIMIT ?`, Math.max(0, Math.min(10, b.f - 4)));
+  const removed = [];
+  for (const g of singles) {
+    if (!b.canFetch(1)) break;
+    const r = await discord(env, b, 'DELETE', `/channels/${g.thread_id}`);
+    if (r.ok || r.status === 404) removed.push(g.id); else console.log(`apagar ${g.id}: ${r.status} ${JSON.stringify(r.data)}`);
+  }
+  if (removed.length) await run(env, b, `UPDATE games SET thread_id = NULL, dirty = 0 WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(removed));
+
+  // 2) Atualiza posts sujos e publica jogos novos, só os já classificados como multiplayer
+  //    (ou que não estão na Steam, onde não dá pra checar).
+  if (!b.canQuery(3) || !b.canFetch(1)) return removed.length;
   const games = await all(env, b, `
     SELECT g.*, (SELECT COUNT(*) FROM entries e WHERE e.game_id = g.id AND e.status != 'fora') AS n
     FROM games g
     WHERE (g.thread_id IS NOT NULL AND g.dirty = 1)
-       OR (g.thread_id IS NULL AND (
-            (SELECT COUNT(*) FROM entries e WHERE e.game_id = g.id AND e.status != 'fora') >= ?
-            -- jogo que alguém pôs no perfil do Discord sempre ganha post; o mínimo vale só pra Steam
-         OR EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.status != 'fora' AND e.source = 'perfil')))
+       OR (g.thread_id IS NULL
+           AND (g.mp IN (1, -1) OR (g.steam_appid IS NULL AND g.looked_up = 1))
+           AND ((SELECT COUNT(*) FROM entries e WHERE e.game_id = g.id AND e.status != 'fora') >= ?
+                -- jogo que alguém pôs no perfil do Discord sempre ganha post; o mínimo vale só pra Steam
+             OR EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.status != 'fora' AND e.source IN ('perfil', 'manual'))))
     ORDER BY g.thread_id IS NULL, n DESC
     LIMIT ?`, minAutoPost, Math.max(1, Math.min(40, b.f - 2)));
-  if (!games.length) return 0;
+  if (!games.length) return removed.length;
 
   const ids = JSON.stringify(games.map((g) => g.id));
   const entries = await all(env, b,
@@ -190,14 +206,8 @@ async function processDirty(env, b) {
     if (!b.canFetch(g.thread_id ? 1 : 1) || !b.canQuery(2)) break;
     const rows = byGame.get(g.id) ?? [];
     try {
-      // Jogo vindo do perfil não tem appid: tenta achar na loja pelo nome exato, pra ganhar a capa.
-      if (!g.thread_id && !g.steam_appid && b.canFetch(3)) {
-        b.useFetch();
-        const hit = (await storeSearch(g.name).catch(() => [])).find((s) => norm(s.name) === g.norm);
-        if (hit) g.steam_appid = hit.id;
-      }
       const t = g.thread_id ? await refresh(env, b, g, rows) : await publish(env, b, g, rows);
-      done.push({ id: g.id, t, a: g.steam_appid ?? null });
+      done.push({ id: g.id, t });
     } catch (err) {
       if (String(err.message).startsWith('budget')) break;
       console.log(String(err));
@@ -206,14 +216,65 @@ async function processDirty(env, b) {
   if (done.length) {
     await run(env, b, `
       UPDATE games SET dirty = 0,
-        thread_id = (SELECT json_extract(value, '$.t') FROM json_each(?1) WHERE json_extract(value, '$.id') = games.id),
+        thread_id = (SELECT json_extract(value, '$.t') FROM json_each(?1) WHERE json_extract(value, '$.id') = games.id)
+      WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(done));
+  }
+  return removed.length + done.length;
+}
+
+// ---------- multiplayer ou só single player? ----------
+// Categorias da loja da Steam que contam como "dá pra jogar junto": online, LAN, co-op, PvP, split screen, MMO.
+const MP_IDS = new Set([1, 9, 20, 24, 27, 36, 37, 38, 39, 44, 47, 48, 49]);
+const MP_RX = /multi-?player|co-?op|pvp|mmo|split.?screen|remote play together/i;
+
+// 1 = tem multiplayer, 0 = só single player, -1 = não deu pra saber (deixa passar).
+async function steamMultiplayer(appid) {
+  try {
+    const r = await fetch(`https://store.steampowered.com/api/appdetails?appids=${appid}&filters=categories&l=english&cc=BR`);
+    if (!r.ok) return null;                               // erro/limite: tenta de novo depois
+    const d = (await r.json())?.[appid];
+    if (!d?.success) return -1;
+    const cats = d.data?.categories ?? [];
+    if (!cats.length) return -1;
+    return cats.some((c) => MP_IDS.has(c.id) || MP_RX.test(c.description ?? '')) ? 1 : 0;
+  } catch { return null; }
+}
+
+// Classifica jogos ainda não checados (acha o appid pelo nome, se precisar, e lê as categorias).
+// Quem já tem post vem primeiro, pra limpar o fórum; depois os com mais gente.
+async function classify(env, b, max = 12) {
+  if (!b.canQuery(2) || !b.canFetch(2)) return 0;
+  const pending = await all(env, b, `
+    SELECT g.id, g.name, g.norm, g.steam_appid, g.thread_id,
+      (SELECT COUNT(*) FROM entries e WHERE e.game_id = g.id AND e.status != 'fora') AS n
+    FROM games g
+    WHERE (g.steam_appid IS NULL AND g.looked_up = 0) OR (g.steam_appid IS NOT NULL AND g.mp IS NULL)
+    ORDER BY g.thread_id IS NULL, n DESC LIMIT ?`, max);
+  const out = [];
+  for (const g of pending) {
+    if (!b.canFetch(3)) break;
+    let appid = g.steam_appid, found = false;
+    if (!appid) {
+      b.useFetch();
+      const hit = (await storeSearch(g.name).catch(() => [])).find((x) => norm(x.name) === g.norm);
+      if (hit) { appid = hit.id; found = true; }
+    }
+    let mp = null;
+    if (appid) { b.useFetch(); mp = await steamMultiplayer(appid); if (mp === null) { if (!found) continue; } }
+    out.push({ id: g.id, a: found ? appid : null, m: mp, d: found && g.thread_id ? 1 : 0 });
+  }
+  if (out.length) {
+    await run(env, b, `
+      UPDATE games SET looked_up = 1,
         steam_appid = COALESCE(steam_appid, (
           SELECT json_extract(j.value, '$.a') FROM json_each(?1) j
           WHERE json_extract(j.value, '$.id') = games.id
-            AND json_extract(j.value, '$.a') NOT IN (SELECT steam_appid FROM games WHERE steam_appid IS NOT NULL)))
-      WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(done));
+            AND json_extract(j.value, '$.a') NOT IN (SELECT steam_appid FROM games WHERE steam_appid IS NOT NULL))),
+        mp = COALESCE((SELECT json_extract(j.value, '$.m') FROM json_each(?1) j WHERE json_extract(j.value, '$.id') = games.id), mp),
+        dirty = MAX(dirty, (SELECT json_extract(j.value, '$.d') FROM json_each(?1) j WHERE json_extract(j.value, '$.id') = games.id))
+      WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(out));
   }
-  return done.length;
+  return out.length;
 }
 
 // ---------- Steam ----------
@@ -357,11 +418,15 @@ async function cmdAdicionar(env, it) {
   let game = r.game;
   if (!game && r.appid) game = await first(env, b, `SELECT * FROM games WHERE steam_appid = ?`, r.appid);
   if (!game && r.name) game = await first(env, b, `SELECT * FROM games WHERE norm = ?`, norm(r.name));
+  const solo = (name) => editOriginal(env, b, it.token, { content: `**${name}** é só single player, então não entra no censo.` });
+  if (game?.mp === 0) return solo(game.name);
   if (!game) {
     if (!r.name || !norm(r.name)) return editOriginal(env, b, it.token, { content: 'Nome inválido.' });
+    let mp = null;
+    if (r.appid) { b.useFetch(); mp = await steamMultiplayer(r.appid); if (mp === 0) return solo(r.name); }
     game = await first(env, b,
-      `INSERT INTO games (name, norm, steam_appid, created_by, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *`,
-      r.name.slice(0, 100), norm(r.name), r.appid ?? null, uid, now());
+      `INSERT INTO games (name, norm, steam_appid, mp, looked_up, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      r.name.slice(0, 100), norm(r.name), r.appid ?? null, mp, r.appid ? 1 : 0, uid, now());
   }
   if (game.thread_id) {
     return editOriginal(env, b, it.token, { content: `Esse jogo já tá no censo: <#${game.thread_id}>` });
@@ -567,6 +632,7 @@ export default {
       if (!b.canFetch(4) || !b.canQuery(8)) break;
       try { await syncUser(env, b, link); } catch (e) { console.log(String(e)); }
     }
+    try { await classify(env, b); } catch (e) { console.log(String(e)); }
     await processDirty(env, b);
   },
 };

@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS games (
   steam_appid INTEGER UNIQUE,                 -- null pra jogo fora da Steam
   thread_id   TEXT,                           -- post no fórum (null = ainda não publicado)
   dirty       INTEGER NOT NULL DEFAULT 0,     -- 1 = o post precisa ser atualizado
+  mp          INTEGER,                        -- NULL = não checado | 1 = multiplayer | 0 = só single player | -1 = não deu pra saber
+  looked_up   INTEGER NOT NULL DEFAULT 0,     -- 1 = já procurou o jogo na loja da Steam
   created_by  TEXT,
   created_at  INTEGER NOT NULL
 );
