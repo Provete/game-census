@@ -30,3 +30,7 @@ wrangler.toml
 # --- ferramentas locais do meu servidor (não fazem parte do bot) ---
 symbolic-machine.bat
 symbolic-machine.mcpb
+
+# cofre de senhas (KeePassXC)
+*.kdbx
+*.kdbx.lock

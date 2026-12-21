@@ -47,6 +47,8 @@ let threadSeq = 1000;
 const steamLib = {
   '7656A': [{ appid: 570, name: 'Dota 2', playtime_forever: 9000 }, { appid: 1, name: 'Jogo Nunca Aberto', playtime_forever: 0 },
             { appid: 413150, name: 'Stardew Valley', playtime_forever: 600 }],
+  '7656C': [{ appid: 570, name: 'Dota 2', playtime_forever: 0 }, { appid: 413150, name: 'Stardew Valley', playtime_forever: 0 },
+            { appid: 999, name: 'AdVenture Capitalist', playtime_forever: 0 }],
   '7656B': [{ appid: 570, name: 'Dota 2', playtime_forever: 300 }, { appid: 413150, name: 'Stardew Valley', playtime_forever: 100 }],
 };
 globalThis.fetch = async (url, init = {}) => {

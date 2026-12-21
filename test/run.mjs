@@ -139,6 +139,16 @@ console.log('✓ capas: SteamGridDB pros jogos fora da Steam e /censo capa pra t
 r = await send({ type: 2, member: { user: { id: 'ADM' }, permissions: '32' }, data: { name: 'censo', options: [{ name: 'capas', type: 1 }] } }); await flush();
 assert.match(globalThis.lastFollowup.content, /Procurei capa/); console.log('  /censo capas →', globalThis.lastFollowup.content);
 
+// jogo parado na biblioteca (menos de 2h): conta se for multiplayer com post
+db.prepare(`INSERT INTO steam_links (user_id, steam_id, linked_at, last_sync) VALUES ('U8', '7656C', 0, 0)`).run();
+await cron(); await flush();
+const u8 = db.prepare(`SELECT g.norm, e.status FROM entries e JOIN games g ON g.id = e.game_id WHERE e.user_id = 'U8' AND e.status = 'joga' ORDER BY g.norm`).all();
+console.log('  U8 (tudo com 0h):', u8);
+assert.deepEqual(u8.map((x) => x.norm), ['dota 2'], 'só o multiplayer que já tem post');
+assert.equal(u8[0].status, 'joga');
+assert.equal(db.prepare(`SELECT COUNT(*) n FROM games WHERE norm = 'adventure capitalist' AND thread_id IS NOT NULL`).get().n, 0);
+console.log('✓ jogo parado na Steam: conta se for multiplayer e já tiver post; não cria post novo');
+
 // ranking fixado + tag de top
 globalThis.retagged = [];
 r = await send({ type: 2, member: { user: { id: 'ADM' }, permissions: '32' }, data: { name: 'censo', options: [{ name: 'ranking', type: 1 }] } }); await flush();

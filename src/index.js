@@ -598,14 +598,24 @@ async function syncUser(env, b, link) {
       AND (SELECT json_extract(j.value,'$.appid') FROM json_each(?1) j WHERE json_extract(j.value,'$.norm') = games.norm)
           NOT IN (SELECT steam_appid FROM games WHERE steam_appid IS NOT NULL)`, JSON.stringify(newGames));
 
-  // 2) calcula o estado desejado de cada jogo vindo da Steam
-  const appids = [...new Set([...plays.map((g) => g.appid), ...wish])];
-  const games = appids.length
-    ? await all(env, b, `SELECT id, steam_appid FROM games WHERE steam_appid IN (SELECT value FROM json_each(?))`, JSON.stringify(appids))
-    : [];
+  // 2) calcula o estado desejado de cada jogo vindo da Steam.
+  //    Jogo com menos de 2h (nunca aberto, desinstalado) também conta como "tem", mas só se for
+  //    multiplayer e já tiver post: assim quem tem o jogo parado aparece, sem a biblioteca inteira
+  //    (bundles, brindes) virar post.
   const playSet = new Set(plays.map((g) => g.appid));
+  const wishSet = new Set(wish);
+  const idle = owned.filter((g) => !playSet.has(g.appid)).map((g) => g.appid);
+  const idleSet = new Set(idle);
+  const appids = [...new Set([...playSet, ...wishSet, ...idle])];
+  const games = appids.length
+    ? await all(env, b, `SELECT id, steam_appid, mp, thread_id FROM games WHERE steam_appid IN (SELECT value FROM json_each(?))`, JSON.stringify(appids))
+    : [];
   const want = new Map(); // game_id -> status
-  for (const g of games) want.set(g.id, playSet.has(g.steam_appid) ? 'joga' : 'quer');
+  for (const g of games) {
+    if (playSet.has(g.steam_appid)) want.set(g.id, 'joga');
+    else if (idleSet.has(g.steam_appid) && g.mp === 1 && g.thread_id) want.set(g.id, 'joga');
+    else if (wishSet.has(g.steam_appid) && !idleSet.has(g.steam_appid)) want.set(g.id, 'quer');
+  }
 
   const current = await all(env, b, `SELECT game_id, status, source FROM entries WHERE user_id = ?`, link.user_id);
   const cur = new Map(current.map((r) => [r.game_id, r]));
