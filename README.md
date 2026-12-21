@@ -26,7 +26,7 @@ Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC l
 | `/jogo adicionar <nome>` | Cria o post do jogo. O autocomplete sugere jogos da Steam e aceita jogos de fora dela. Se o jogo já existe, aponta para o post. |
 | `/jogo quem <nome>` | Marca todo mundo que tem o jogo, para chamar para jogar. |
 | `/jogo lista` | Os 25 jogos com mais gente. |
-| `/ciclo` | Roda na hora o que o ciclo de 15 minutos faria (útil depois de zerar as sincronizações). Só o dono do servidor: o comando fica escondido de quem não é administrador e o bot confere o dono antes de rodar. |
+| `/ciclo` | Roda na hora o que o ciclo de 15 minutos faria (útil depois de zerar as sincronizações). Só o dono do servidor: o comando fica escondido de quem não é administrador e o bot confere o dono antes de rodar. A resposta lista quem vinculou a Steam (e quem está com a biblioteca privada). |
 | `/steam vincular` | Manda o link de autorização (só para quem pediu). |
 | `/steam sincronizar` | Atualiza a sua Steam agora. |
 | `/steam desvincular` | Tira da contagem tudo que veio da sua Steam. O que você marcou à mão fica. |

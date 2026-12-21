@@ -200,6 +200,7 @@ r = await send({ type: 2, member: { user: { id: 'ADM' }, permissions: '8' }, dat
 assert.match(globalThis.lastFollowup.content, /Só o dono/);
 assert.ok(db.prepare(`SELECT COUNT(*) n FROM steam_links WHERE last_sync = 0`).get().n > 0, 'admin que não é dono não roda');
 r = await send({ type: 2, member: { user: { id: 'DONO' }, permissions: '8' }, data: { name: 'ciclo' } }); await flush();
+assert.match(globalThis.lastFollowup.content, /Steam vinculada \(\d+\):\*\* <@U/); assert.deepEqual(globalThis.lastFollowup.allowed_mentions, { parse: [] });
 assert.match(globalThis.lastFollowup.content, /Ciclo rodado: \d+ Steam/); console.log('✓ /ciclo só do dono →', globalThis.lastFollowup.content);
 console.log('\nTUDO OK');
 

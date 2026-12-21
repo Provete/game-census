@@ -957,9 +957,14 @@ async function cmdCiclo(env, it) {
   const g = await discord(env, b, 'GET', `/guilds/${cfg(env).guild}`);
   if (!g.ok || g.data.owner_id !== uid) return editOriginal(env, b, it.token, { content: 'Só o dono do servidor.' });
   const r = await runCycle(env);
-  return editOriginal(env, b, it.token, { content:
+  // Lista de quem vinculou a Steam (menção sem notificar ninguém).
+  const links = await all(env, new Budget(0, 1), `SELECT user_id, steam_name, private FROM steam_links ORDER BY linked_at`);
+  const list = links.map((l) => `<@${l.user_id}> (${l.steam_name ?? '?'})${l.private ? ' ⚠ biblioteca privada' : ''}`).join(' · ');
+  const text =
     `Ciclo rodado: ${r.synced} Steam sincronizada(s), ${r.seen} marcação(ões) por presença, ${r.posts} post(s) mexido(s).` +
-    (r.left ? ` Ainda faltam ${r.left} Steam: roda \`/ciclo\` de novo.` : '') });
+    (r.left ? ` Ainda faltam ${r.left} Steam: roda \`/ciclo\` de novo.` : '') +
+    `\n**Steam vinculada (${links.length}):** ${list || 'ninguém ainda'}`;
+  return editOriginal(env, b, it.token, { content: text.slice(0, 2000), allowed_mentions: { parse: [] } });
 }
 
 // Um ciclo completo (o mesmo do cron). Devolve um resumo pro /censo ciclo.
