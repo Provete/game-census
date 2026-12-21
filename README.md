@@ -123,6 +123,7 @@ Os dois arquivos ficam fora do Git porque têm IDs e nomes de pessoas.
 | `MIN_AUTO_POST` | `2` | Pessoas necessárias para um jogo vindo só da Steam ganhar post. |
 | `MIN_STEAM_HOURS` | `2` | Horas mínimas na Steam para contar como "tem". |
 | `SYNC_EVERY_HOURS` | `24` | De quanto em quanto tempo a Steam de cada pessoa é ressincronizada. |
+| `BOT_NAME` | `game-census` | Nome que aparece no topo da página de vínculo da Steam. |
 
 ## Limites do plano grátis
 

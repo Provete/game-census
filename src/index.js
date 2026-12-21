@@ -1,4 +1,4 @@
-// The Symbolic Machine — contador de jogos do Purgatório do Maxwell (🧮┆game-census)
+// game-census — censo de quem joga o quê num servidor do Discord
 // Cloudflare Worker sem dependências. Recebe interações do Discord por HTTP,
 // guarda tudo no D1 e sincroniza a Steam de quem vincular (cron de hora em hora).
 
@@ -12,7 +12,10 @@ const cfg = (env) => ({
   minAutoPost: Number(env.MIN_AUTO_POST ?? 2),   // pessoas mínimas pra um jogo detectado ganhar post sozinho
   minSteamHours: Number(env.MIN_STEAM_HOURS ?? 2), // horas mínimas na Steam pra contar como "joga"
   syncEveryHours: Number(env.SYNC_EVERY_HOURS ?? 24),
+  botName: env.BOT_NAME || 'game-census',      // nome que aparece na página do vínculo da Steam
 });
+
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // Limites do plano grátis: 50 subrequests e 50 queries D1 por invocação.
 // Cada invocação carrega um orçamento e para antes de estourar; o que sobrar fica pro cron.
@@ -55,7 +58,7 @@ async function discord(env, b, method, path, body) {
     headers: {
       Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
       'content-type': 'application/json',
-      'User-Agent': 'DiscordBot (symbolic-machine, 1.0)',
+      'User-Agent': 'DiscordBot (game-census, 1.0)',
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -476,16 +479,16 @@ async function onButton(env, it, ctx, request) {
 }
 
 // ---------- OAuth (vincular Steam) ----------
-const page = (title, body, status = 200) => new Response(
+const page = (env, title, body, status = 200) => new Response(
   `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>
 <body style="background:#0d0d0d;color:#d8d2c4;font:16px/1.5 ui-monospace,Consolas,monospace;max-width:560px;margin:12vh auto;padding:0 20px">
-<p style="color:#7a1f1f;letter-spacing:.2em">☣ SYMBOLIC MACHINE</p><h2 style="font-weight:400">${title}</h2><p>${body}</p>`,
+<p style="color:#7a1f1f;letter-spacing:.2em">☣ ${esc(cfg(env).botName).toUpperCase()}</p><h2 style="font-weight:400">${title}</h2><p>${body}</p>`,
   { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
 
 async function oauthCallback(env, url, ctx) {
   const code = url.searchParams.get('code');
   if (!code || !(await checkState(env, url.searchParams.get('state'))))
-    return page('Link expirado', 'Roda <code>/steam vincular</code> de novo no servidor.', 400);
+    return page(env, 'Link expirado', 'Roda <code>/steam vincular</code> de novo no servidor.', 400);
   const b = new Budget();
   b.useFetch();
   const tok = await fetch(`${API}/oauth2/token`, {
@@ -496,7 +499,7 @@ async function oauthCallback(env, url, ctx) {
       grant_type: 'authorization_code', code, redirect_uri: url.origin + '/oauth/callback',
     }),
   }).then((r) => r.json());
-  if (!tok.access_token) return page('Não deu', 'O Discord recusou a autorização. Tenta de novo.', 400);
+  if (!tok.access_token) return page(env, 'Não deu', 'O Discord recusou a autorização. Tenta de novo.', 400);
   const auth = { headers: { Authorization: `Bearer ${tok.access_token}` } };
   b.useFetch(2);
   const [me, conns] = await Promise.all([
@@ -504,9 +507,9 @@ async function oauthCallback(env, url, ctx) {
     fetch(`${API}/users/@me/connections`, auth).then((r) => r.json()),
   ]);
   const member = await discord(env, b, 'GET', `/guilds/${cfg(env).guild}/members/${me.id}`);
-  if (!member.ok) return page('Fora do servidor', 'Essa conta não está no Purgatório do Maxwell.', 403);
+  if (!member.ok) return page(env, 'Fora do servidor', 'Essa conta não está no servidor.', 403);
   const steam = Array.isArray(conns) ? conns.find((c) => c.type === 'steam') : null;
-  if (!steam) return page('Nenhuma Steam conectada',
+  if (!steam) return page(env, 'Nenhuma Steam conectada',
     'Conecta a Steam no Discord (Configurações → Conexões → Steam) e roda <code>/steam vincular</code> de novo.');
 
   await run(env, b, `
@@ -515,10 +518,10 @@ async function oauthCallback(env, url, ctx) {
     me.id, steam.id, steam.name, now());
   const r = await syncUser(env, b, { user_id: me.id, steam_id: steam.id });
   ctx.waitUntil(processDirty(env, b).catch((e) => console.log(String(e))));
-  if (r.private) return page('Steam vinculada, mas fechada',
-    `Vinculei <b>${steam.name}</b>, mas a biblioteca está privada. Na Steam: Perfil → Editar perfil → Privacidade → "Detalhes de jogos" em Público. Depois roda <code>/steam sincronizar</code>.`);
-  return page('Steam vinculada',
-    `<b>${steam.name}</b>: ${r.count} jogo(s) com ${cfg(env).minSteamHours}h ou mais e ${r.wish} na lista de desejos. Os posts do fórum atualizam em alguns minutos. Pode fechar esta aba.`);
+  if (r.private) return page(env, 'Steam vinculada, mas fechada',
+    `Vinculei <b>${esc(steam.name)}</b>, mas a biblioteca está privada. Na Steam: Perfil → Editar perfil → Privacidade → "Detalhes de jogos" em Público. Depois roda <code>/steam sincronizar</code>.`);
+  return page(env, 'Steam vinculada',
+    `<b>${esc(steam.name)}</b>: ${r.count} jogo(s) com ${cfg(env).minSteamHours}h ou mais e ${r.wish} na lista de desejos. Os posts do fórum atualizam em alguns minutos. Pode fechar esta aba.`);
 }
 
 // ---------- entrada ----------
@@ -533,7 +536,7 @@ export default {
     const it = JSON.parse(body);
 
     if (it.type === 1) return json({ type: 1 });
-    if (it.guild_id && it.guild_id !== cfg(env).guild) return json({ type: 4, data: { flags: 64, content: 'Só funciona no Purgatório.' } });
+    if (it.guild_id && it.guild_id !== cfg(env).guild) return json({ type: 4, data: { flags: 64, content: 'Esse bot só funciona no servidor dele.' } });
     if (it.type === 4) return autocomplete(env, it);
     if (it.type === 3) return onButton(env, it, ctx, request);
     if (it.type === 2) {

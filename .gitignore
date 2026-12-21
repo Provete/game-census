@@ -26,3 +26,7 @@ desktop.ini
 
 # --- config com os IDs do seu servidor (copie de wrangler.example.toml) ---
 wrangler.toml
+
+# --- ferramentas locais do meu servidor (não fazem parte do bot) ---
+symbolic-machine.bat
+symbolic-machine.mcpb
