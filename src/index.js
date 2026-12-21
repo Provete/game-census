@@ -572,6 +572,13 @@ async function steamWishlist(env, b, steamId) {
   return (d?.response?.items ?? []).map((i) => i.appid);
 }
 
+// "56 jogo(s) com 2h+, 4 multiplayer parado(s) que já têm post e 31 na lista de desejos"
+function syncSummary(env, r) {
+  const parts = [`${r.count} jogo(s) com ${cfg(env).minSteamHours}h+`];
+  if (r.idle) parts.push(`${r.idle} multiplayer parado(s) que já têm post`);
+  return `${parts.join(', ')} e ${r.wish} na lista de desejos`;
+}
+
 // Sincroniza um vínculo. ~2 fetches e ~6 queries, independente do tamanho da biblioteca.
 async function syncUser(env, b, link) {
   const { minSteamHours } = cfg(env);
@@ -611,9 +618,10 @@ async function syncUser(env, b, link) {
     ? await all(env, b, `SELECT id, steam_appid, mp, thread_id FROM games WHERE steam_appid IN (SELECT value FROM json_each(?))`, JSON.stringify(appids))
     : [];
   const want = new Map(); // game_id -> status
+  let idleCounted = 0;
   for (const g of games) {
     if (playSet.has(g.steam_appid)) want.set(g.id, 'joga');
-    else if (idleSet.has(g.steam_appid) && g.mp === 1 && g.thread_id) want.set(g.id, 'joga');
+    else if (idleSet.has(g.steam_appid) && g.mp === 1 && g.thread_id) { want.set(g.id, 'joga'); idleCounted++; }
     else if (wishSet.has(g.steam_appid) && !idleSet.has(g.steam_appid)) want.set(g.id, 'quer');
   }
 
@@ -644,7 +652,7 @@ async function syncUser(env, b, link) {
   stmts.push(env.DB.prepare(`UPDATE steam_links SET last_sync = ?, private = 0 WHERE user_id = ?`).bind(now(), link.user_id));
   b.useQuery(stmts.length);
   await env.DB.batch(stmts);
-  return { private: false, count: plays.length, wish: wish.length };
+  return { private: false, count: plays.length, idle: idleCounted, wish: wish.length };
 }
 
 // ---------- comandos ----------
@@ -822,7 +830,7 @@ async function linkReply(env, request) {
   const url = `https://discord.com/oauth2/authorize?client_id=${env.DISCORD_APP_ID}&response_type=code` +
     `&redirect_uri=${encodeURIComponent(origin + '/oauth/callback')}&scope=identify%20connections&prompt=none&state=${await makeState(env)}`;
   return json({ type: 4, data: { flags: 64,
-    content: 'O bot lê a Steam conectada no seu Discord (Configurações → Conexões) e conta os jogos com 2h ou mais, mais a sua wishlist. Na Steam, "Detalhes de jogos" precisa estar Público. O link vale 15 minutos.',
+    content: 'O bot lê a Steam conectada no seu Discord (Configurações → Conexões) e conta os jogos com 2h ou mais, os multiplayer parados que já têm post no censo e a sua wishlist. Na Steam, "Detalhes de jogos" precisa estar Público. O link vale 15 minutos.',
     components: [{ type: 1, components: [{ type: 2, style: 5, label: 'Vincular Steam', url }] }],
   } });
 }
@@ -861,7 +869,7 @@ async function cmdSteam(env, it, request, ctx) {
       await processDirty(env, b);
       await editOriginal(env, b, it.token, { content: r.private
         ? 'Sua biblioteca Steam tá privada. Em Steam → Perfil → Privacidade, deixa "Detalhes de jogos" como Público e tenta de novo.'
-        : `Sincronizado: ${r.count} jogo(s) com ${cfg(env).minSteamHours}h+ e ${r.wish} na lista de desejos.` });
+        : `Sincronizado: ${syncSummary(env, r)}.` });
     })());
     return json({ type: 5, data: { flags: 64 } });
   }
@@ -938,7 +946,7 @@ async function oauthCallback(env, url, ctx) {
   if (r.private) return page(env, 'Steam vinculada, mas fechada',
     `Vinculei <b>${esc(steam.name)}</b>, mas a biblioteca está privada. Na Steam: Perfil → Editar perfil → Privacidade → "Detalhes de jogos" em Público. Depois roda <code>/steam sincronizar</code>.`);
   return page(env, 'Steam vinculada',
-    `<b>${esc(steam.name)}</b>: ${r.count} jogo(s) com ${cfg(env).minSteamHours}h ou mais e ${r.wish} na lista de desejos. Os posts do fórum atualizam em alguns minutos. Pode fechar esta aba.`);
+    `<b>${esc(steam.name)}</b>: ${esc(syncSummary(env, r))}. Os posts do fórum atualizam em alguns minutos. Pode fechar esta aba.`);
 }
 
 // ---------- entrada ----------
