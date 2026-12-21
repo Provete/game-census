@@ -168,9 +168,9 @@ async function processDirty(env, b) {
   if (!b.canQuery(3) || !b.canFetch(1)) return 0;
   const { minAutoPost } = cfg(env);
 
-  // 1) Jogo que a Steam diz ser só single player: apaga o post.
+  // 1) Jogo barrado (só single player sem Metacritic, ou barrado à mão): apaga o post.
   const singles = await all(env, b,
-    `SELECT id, thread_id FROM games WHERE thread_id IS NOT NULL AND mp = 0 LIMIT ?`, Math.max(0, Math.min(10, b.f - 4)));
+    `SELECT g.id, g.thread_id FROM games g WHERE g.thread_id IS NOT NULL AND ${BLOCKED_SQL} LIMIT ?`, Math.max(0, Math.min(10, b.f - 4)));
   const removed = [];
   for (const g of singles) {
     if (!b.canFetch(1)) break;
@@ -187,7 +187,7 @@ async function processDirty(env, b) {
     FROM games g
     WHERE (g.thread_id IS NOT NULL AND g.dirty = 1)
        OR (g.thread_id IS NULL
-           AND (g.mp IN (1, -1) OR (g.steam_appid IS NULL AND g.looked_up = 1))
+           AND ${ALLOWED_SQL}
            AND ((SELECT COUNT(*) FROM entries e WHERE e.game_id = g.id AND e.status != 'fora') >= ?
                 -- jogo que alguém pôs no perfil do Discord sempre ganha post; o mínimo vale só pra Steam
              OR EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.status != 'fora' AND e.source IN ('perfil', 'manual'))))
@@ -227,18 +227,28 @@ async function processDirty(env, b) {
 const MP_IDS = new Set([1, 9, 20, 24, 27, 36, 37, 38, 39, 44, 47, 48, 49]);
 const MP_RX = /multi-?player|co-?op|pvp|mmo|split.?screen|remote play together/i;
 
-// 1 = tem multiplayer, 0 = só single player, -1 = não deu pra saber (deixa passar).
+// Classificação de um jogo da Steam (coluna games.mp):
+//   1 = tem multiplayer
+//   2 = só single player, mas tem nota no Metacritic (teve imprensa/hype, rende conversa)
+//   0 = só single player e sem Metacritic → fica de fora
+//  -1 = a loja não respondeu direito → deixa passar
+// null = erro/limite, tenta de novo depois
 async function steamMultiplayer(appid) {
   try {
-    const r = await fetch(`https://store.steampowered.com/api/appdetails?appids=${appid}&filters=categories&l=english&cc=BR`);
-    if (!r.ok) return null;                               // erro/limite: tenta de novo depois
+    const r = await fetch(`https://store.steampowered.com/api/appdetails?appids=${appid}&filters=categories,metacritic&l=english&cc=BR`);
+    if (!r.ok) return null;
     const d = (await r.json())?.[appid];
     if (!d?.success) return -1;
     const cats = d.data?.categories ?? [];
     if (!cats.length) return -1;
-    return cats.some((c) => MP_IDS.has(c.id) || MP_RX.test(c.description ?? '')) ? 1 : 0;
+    if (cats.some((c) => MP_IDS.has(c.id) || MP_RX.test(c.description ?? ''))) return 1;
+    return d.data?.metacritic?.score ? 2 : 0;
   } catch { return null; }
 }
+
+// Pode ter post? Exceção manual (override) vence a classificação automática.
+const ALLOWED_SQL = `(g.override = 1 OR (g.override IS NULL AND (g.mp IN (1, 2, -1) OR (g.steam_appid IS NULL AND g.looked_up = 1))))`;
+const BLOCKED_SQL = `(g.override = 0 OR (g.override IS NULL AND g.mp = 0))`;
 
 // Classifica jogos ainda não checados (acha o appid pelo nome, se precisar, e lê as categorias).
 // Quem já tem post vem primeiro, pra limpar o fórum; depois os com mais gente.
@@ -385,7 +395,7 @@ async function autocomplete(env, it) {
   const local = await all(env, b,
     `SELECT id, name FROM games WHERE norm LIKE ? ORDER BY thread_id IS NULL, name LIMIT 10`, `%${norm(term)}%`);
   for (const g of local) choices.push({ name: `${g.name}`.slice(0, 100), value: `g:${g.id}` });
-  if (sub === 'adicionar' && term.length >= 2) {
+  if ((sub === 'adicionar' || sub === 'liberar') && term.length >= 2) {
     try {
       for (const s of await storeSearch(term)) {
         if (choices.length >= 25) break;
@@ -418,8 +428,8 @@ async function cmdAdicionar(env, it) {
   let game = r.game;
   if (!game && r.appid) game = await first(env, b, `SELECT * FROM games WHERE steam_appid = ?`, r.appid);
   if (!game && r.name) game = await first(env, b, `SELECT * FROM games WHERE norm = ?`, norm(r.name));
-  const solo = (name) => editOriginal(env, b, it.token, { content: `**${name}** é só single player, então não entra no censo.` });
-  if (game?.mp === 0) return solo(game.name);
+  const solo = (name) => editOriginal(env, b, it.token, { content: `**${name}** é só single player e não tem hype suficiente pra entrar no censo. Se discordar, chama um mod.` });
+  if (game?.override === 0 || (game?.override == null && game?.mp === 0)) return solo(game.name);
   if (!game) {
     if (!r.name || !norm(r.name)) return editOriginal(env, b, it.token, { content: 'Nome inválido.' });
     let mp = null;
@@ -435,6 +445,39 @@ async function cmdAdicionar(env, it) {
   const t = await publish(env, b, game, rows);
   await run(env, b, `UPDATE games SET thread_id = ?, dirty = 0 WHERE id = ?`, t, game.id);
   return editOriginal(env, b, it.token, { content: `Registrado no censo: <#${t}>. Aperta ■ Tenho se você tem.` });
+}
+
+// /censo liberar | barrar | auto — exceção manual pra quem gerencia o servidor.
+async function cmdCenso(env, it) {
+  const b = new Budget();
+  const perms = BigInt(it.member?.permissions ?? 0);
+  if (!(perms & 0x20n) && !(perms & 0x8n)) return editOriginal(env, b, it.token, { content: 'Só quem gerencia o servidor.' });
+  const sub = it.data.options?.[0]?.name;
+  const uid = it.member?.user?.id ?? it.user?.id;
+  const r = await resolveGame(env, b, opt(it.data.options, 'nome')?.value);
+  let game = r.game;
+  if (!game && r.appid) game = await first(env, b, `SELECT * FROM games WHERE steam_appid = ?`, r.appid);
+  if (!game && r.name) game = await first(env, b, `SELECT * FROM games WHERE norm = ?`, norm(r.name));
+  if (!game) {
+    if (sub !== 'liberar' || !r.name) return editOriginal(env, b, it.token, { content: 'Não achei esse jogo.' });
+    game = await first(env, b,
+      `INSERT INTO games (name, norm, steam_appid, looked_up, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *`,
+      r.name.slice(0, 100), norm(r.name), r.appid ?? null, r.appid ? 1 : 0, uid, now());
+  }
+  const value = { liberar: 1, barrar: 0, auto: null }[sub];
+  await run(env, b, `UPDATE games SET override = ? WHERE id = ?`, value, game.id);
+  game.override = value;
+  if (sub === 'liberar' && !game.thread_id) {
+    const t = await publish(env, b, game, await rowsFor(env, b, game.id));
+    await run(env, b, `UPDATE games SET thread_id = ?, dirty = 0 WHERE id = ?`, t, game.id);
+    return editOriginal(env, b, it.token, { content: `**${game.name}** liberado: <#${t}>` });
+  }
+  if (sub === 'barrar' && game.thread_id) {
+    await discord(env, b, 'DELETE', `/channels/${game.thread_id}`);
+    await run(env, b, `UPDATE games SET thread_id = NULL WHERE id = ?`, game.id);
+  }
+  const msg = { liberar: 'liberado', barrar: 'barrado, post apagado', auto: 'de volta à regra automática (multiplayer ou Metacritic)' }[sub];
+  return editOriginal(env, b, it.token, { content: `**${game.name}** ${msg}.` });
 }
 
 async function cmdQuem(env, it) {
@@ -615,6 +658,13 @@ export default {
         return json({ type: 5, data: { flags: 64 } });
       }
       if (name === 'jogo' && sub === 'quem') return cmdQuem(env, it);
+      if (name === 'censo') {
+        ctx.waitUntil(cmdCenso(env, it).catch(async (e) => {
+          console.log(String(e));
+          await editOriginal(env, new Budget(), it.token, { content: `Falhou: ${String(e.message).slice(0, 300)}` });
+        }));
+        return json({ type: 5, data: { flags: 64 } });
+      }
       if (name === 'jogo' && sub === 'lista') return cmdLista(env, it);
       if (name === 'steam') return cmdSteam(env, it, request, ctx);
       if (name === 'painel-steam') return cmdPainelSteam();

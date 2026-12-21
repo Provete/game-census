@@ -26,6 +26,16 @@ const commands = [
   },
   {
     // só aparece pra quem tem "Gerenciar servidor"
+    name: 'censo', description: 'Exceções do censo (jogo single player que entra ou sai)', contexts: [0],
+    default_member_permissions: '32',
+    options: [
+      { type: 1, name: 'liberar', description: 'Força o jogo a entrar no censo', options: [nome('Jogo')] },
+      { type: 1, name: 'barrar', description: 'Tira o jogo do censo e apaga o post', options: [nome('Jogo')] },
+      { type: 1, name: 'auto', description: 'Volta o jogo pra regra automática', options: [nome('Jogo')] },
+    ],
+  },
+  {
+    // só aparece pra quem tem "Gerenciar servidor"
     name: 'painel-steam', description: 'Posta neste canal a mensagem fixa com o botão Vincular Steam', contexts: [0],
     default_member_permissions: '32',
   },

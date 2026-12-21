@@ -9,7 +9,7 @@ Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC l
 - **Um post por jogo** no fórum. A prévia na lista já mostra o contador (`■ 5 têm · ◩ 2 querem`), e dentro do post ficam os nomes e a capa da Steam.
 - **Botões** em cada post: **■ Tenho**, **◩ Quero** e **□ Sair**. O que a pessoa marca à mão sempre vence a sincronização automática.
 - **Steam**: cada pessoa autoriza uma vez (OAuth do Discord com o escopo `connections`). O bot descobre a conta Steam conectada, conta os jogos com 2h ou mais e põe a wishlist em "quer". Depois disso, ressincroniza sozinho uma vez por dia. O perfil Steam precisa estar com os detalhes de jogos públicos.
-- **Só jogos com multiplayer.** O bot consulta as categorias de cada jogo na loja da Steam (online, LAN, co-op, PvP, split screen, MMO). Jogo só single player não ganha post, e se já tiver um, o post é apagado. Jogos que não estão na Steam (LoL, Minecraft, Roblox) passam, porque não dá para checar.
+- **Só jogos que dá para jogar junto ou que rendem conversa.** O bot consulta cada jogo na loja da Steam. Entra se tiver alguma categoria de multiplayer (online, LAN, co-op, PvP, split screen, MMO) ou, sendo só single player, se tiver nota no Metacritic, sinal de que teve imprensa e hype. Single player sem Metacritic não ganha post, e se já tiver um, o post é apagado. Jogos fora da Steam (LoL, Minecraft, Roblox) passam, porque não dá para checar. Para os casos que a regra errar, existe o `/censo`.
 - **Quando um jogo ganha post:**
   - jogo criado com `/jogo adicionar`: sempre;
   - jogo vindo da contagem inicial (seed): sempre;
@@ -25,6 +25,7 @@ Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC l
 | `/steam vincular` | Manda o link de autorização (só para quem pediu). |
 | `/steam sincronizar` | Atualiza a sua Steam agora. |
 | `/steam desvincular` | Tira da contagem tudo que veio da sua Steam. O que você marcou à mão fica. |
+| `/censo liberar\|barrar\|auto <nome>` | Exceção manual: força um jogo a entrar, tira e apaga o post, ou volta para a regra automática. Só aparece para quem pode gerenciar o servidor. |
 | `/painel-steam` | Posta no canal uma mensagem fixa com o botão "Vincular Steam". Só aparece para quem pode gerenciar o servidor. |
 
 ## Instalação
@@ -53,9 +54,10 @@ Cole o `database_id` que aparecer no `wrangler.toml` e mantenha `binding = "DB"`
 npx wrangler d1 execute game-census --remote --file schema.sql
 ```
 
-Se o seu banco foi criado antes do filtro de multiplayer, rode também (uma vez só):
+Se o seu banco foi criado antes do filtro de multiplayer, rode também as migrações que faltarem, em ordem e uma vez só:
 ```
 npx wrangler d1 execute game-census --remote --file migrations/0002_multiplayer.sql
+npx wrangler d1 execute game-census --remote --file migrations/0003_override.sql
 ```
 
 ### 3. Segredos
@@ -105,7 +107,7 @@ $env:DISCORD_BOT_TOKEN="o token"; node register-commands.mjs <APPLICATION_ID> <G
 $env.DISCORD_BOT_TOKEN = (input -s "token: ")
 node register-commands.mjs <APPLICATION_ID> <GUILD_ID>
 ```
-Tem que sair `200 /jogo /steam /painel-steam`.
+Tem que sair `200 /jogo /steam /censo /painel-steam`.
 
 ### 6. Permissões do fórum
 

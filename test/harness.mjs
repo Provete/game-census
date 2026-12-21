@@ -44,8 +44,10 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.includes('appdetails')) {
     const id = Number(new URL(url).searchParams.get('appids'));
     const cats = { 570: [{ id: 1, description: 'Multi-player' }], 413150: [{ id: 2, description: 'Single-player' }, { id: 9, description: 'Co-op' }],
-      1086940: [{ id: 2, description: 'Single-player' }, { id: 38, description: 'Online Co-op' }], 999: [{ id: 2, description: 'Single-player' }, { id: 22, description: 'Steam Achievements' }] }[id];
-    return ok({ [id]: cats ? { success: true, data: { categories: cats } } : { success: false } });
+      1086940: [{ id: 2, description: 'Single-player' }, { id: 38, description: 'Online Co-op' }], 999: [{ id: 2, description: 'Single-player' }, { id: 22, description: 'Steam Achievements' }],
+      367520: [{ id: 2, description: 'Single-player' }] }[id];
+    const meta = id === 367520 ? { score: 87 } : undefined;
+    return ok({ [id]: cats ? { success: true, data: { categories: cats, metacritic: meta } } : { success: false } });
   }
   if (init.method === 'DELETE' && url.includes('/channels/')) { globalThis.deleted = (globalThis.deleted ?? []).concat(url.split('/').pop()); return new Response(null, { status: 204 }); }
   if (url.includes('storesearch')) return ok({ items: [{ type: 'app', id: 1086940, name: "Baldur's Gate 3" }] });

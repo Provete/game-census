@@ -104,6 +104,24 @@ globalThis.deleted = []; await cron(); await flush(); await cron(); await flush(
 assert.ok(globalThis.deleted.includes('T-SOLO'), 'post de jogo single player foi apagado');
 assert.equal(db.prepare(`SELECT thread_id FROM games WHERE norm = 'solo velho'`).get().thread_id, null);
 console.log('✓ post já publicado de jogo só single player é apagado no ciclo');
+// single player com Metacritic entra
+r = await send(cmd('jogo', 'adicionar', 's:367520:Hollow Knight', 'U1')); await flush();
+assert.match(globalThis.lastFollowup.content, /censo/); assert.ok(!/single player/.test(globalThis.lastFollowup.content));
+console.log('✓ single player com Metacritic entra:', globalThis.lastFollowup.content);
+// /censo liberar e barrar
+const adm = { member: { user: { id: 'ADM' }, permissions: String(0x20) } };
+const censo = (sub, nome, who = adm) => ({ type: 2, ...who, data: { name: 'censo', options: [{ name: sub, type: 1, options: [{ name: 'nome', value: nome }] }] } });
+await send(censo('liberar', 's:999:AdVenture Capitalist')); await flush();
+assert.match(globalThis.lastFollowup.content, /liberado/);
+const adv = db.prepare(`SELECT * FROM games WHERE steam_appid = 999`).get();
+assert.equal(adv.override, 1); assert.ok(adv.thread_id);
+await cron(); await flush(); assert.ok(db.prepare(`SELECT thread_id FROM games WHERE id = ?`).get(adv.id).thread_id, 'liberado não é apagado pelo ciclo');
+await send(censo('barrar', `g:${adv.id}`)); await flush();
+assert.equal(db.prepare(`SELECT thread_id, override FROM games WHERE id = ?`).get(adv.id).override, 0);
+assert.equal(db.prepare(`SELECT thread_id FROM games WHERE id = ?`).get(adv.id).thread_id, null);
+await send(censo('liberar', `g:${adv.id}`, member('U5'))); await flush();
+assert.match(globalThis.lastFollowup.content, /Só quem gerencia/);
+console.log('✓ /censo liberar e barrar funcionam e só pra quem gerencia o servidor');
 console.log('\nTUDO OK');
 
 // seed dos perfis + cron publica quem tem 2+ e busca capa
