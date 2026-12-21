@@ -128,6 +128,14 @@ for (let i = 0; i < 6; i++) { await cron(); await flush(); }
 assert.equal(tagOf('baldur s gate 3'), 'steam'); assert.equal(tagOf('league of legends'), 'fora');
 assert.ok(globalThis.lastPost.applied_tags !== undefined);
 console.log('✓ tags: BG3 →', tagOf('baldur s gate 3'), '| LoL →', tagOf('league of legends'), '| retags:', (globalThis.retagged ?? []).length);
+// capas fora da Steam
+for (let i = 0; i < 4; i++) { await cron(); await flush(); }
+const lol = db.prepare(`SELECT * FROM games WHERE norm = 'league of legends'`).get();
+assert.equal(lol.image_url, 'https://cdn2.steamgriddb.com/grid/capa.png');
+assert.equal(globalThis.lastPatch.embeds[0].image.url !== undefined, true);
+await send({ type: 2, member: { user: { id: 'ADM' }, permissions: '32' }, data: { name: 'censo', options: [{ name: 'capa', type: 1, options: [{ name: 'nome', value: `g:${lol.id}` }, { name: 'url', value: 'https://exemplo.com/lol.png' }] }] } }); await flush();
+assert.equal(db.prepare(`SELECT image_url FROM games WHERE id = ?`).get(lol.id).image_url, 'https://exemplo.com/lol.png');
+console.log('✓ capas: SteamGridDB pros jogos fora da Steam e /censo capa pra trocar');
 console.log('\nTUDO OK');
 
 // seed dos perfis + cron publica quem tem 2+ e busca capa

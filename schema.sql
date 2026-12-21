@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS games (
   mp          INTEGER,                        -- NULL = não checado | 1 = multiplayer | 2 = single player com Metacritic | 0 = single player sem Metacritic | -1 = não deu pra saber
   override    INTEGER,                        -- exceção manual: NULL = regra automática | 1 = liberado | 0 = barrado
   tag_state   TEXT,                           -- tag aplicada no post: 'steam' | 'fora' | NULL
+  image_url   TEXT,                           -- capa que não vem da Steam (SteamGridDB ou /censo capa)
+  img_tried   INTEGER NOT NULL DEFAULT 0,     -- 1 = já procurou capa no SteamGridDB
   looked_up   INTEGER NOT NULL DEFAULT 0,     -- 1 = já procurou o jogo na loja da Steam
   created_by  TEXT,
   created_at  INTEGER NOT NULL

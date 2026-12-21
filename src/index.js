@@ -119,7 +119,9 @@ function render(game, rows) {
     footer: { text: `registro #${String(game.id).padStart(4, '0')}` },
     timestamp: new Date().toISOString(),
   };
-  if (game.steam_appid) { embed.url = steamUrl(game.steam_appid); embed.image = { url: steamHeader(game.steam_appid) }; }
+  if (game.steam_appid) embed.url = steamUrl(game.steam_appid);
+  const img = game.image_url || (game.steam_appid ? steamHeader(game.steam_appid) : null);
+  if (img) embed.image = { url: img };
   return {
     // O texto aparece na prévia do post na lista do fórum, então o contador fica visível sem abrir.
     content: `■ **${joga.length}** têm · ◩ **${quer.length}** querem`,
@@ -302,6 +304,41 @@ async function steamMultiplayer(appid) {
 // Pode ter post? Exceção manual (override) vence a classificação automática.
 const ALLOWED_SQL = `(g.override = 1 OR (g.override IS NULL AND (g.mp IN (1, 2, -1) OR (g.steam_appid IS NULL AND g.looked_up = 1))))`;
 const BLOCKED_SQL = `(g.override = 0 OR (g.override IS NULL AND g.mp = 0))`;
+
+// ---------- capas de jogos fora da Steam (SteamGridDB) ----------
+// Precisa do segredo SGDB_API_KEY (grátis em steamgriddb.com → Preferences → API). Sem ele, pula.
+async function sgdbCover(env, b, name) {
+  const H = { headers: { Authorization: `Bearer ${env.SGDB_API_KEY}` } };
+  b.useFetch();
+  const s = await fetch(`https://www.steamgriddb.com/api/v2/search/autocomplete/${encodeURIComponent(name)}`, H).then((r) => r.json()).catch(() => null);
+  const hit = (s?.data ?? []).find((g) => norm(g.name) === norm(name)) ?? s?.data?.[0];
+  if (!hit || !b.canFetch(1)) return null;
+  b.useFetch();
+  const g = await fetch(`https://www.steamgriddb.com/api/v2/grids/game/${hit.id}?dimensions=460x215,920x430&types=static&nsfw=false&humor=false`, H)
+    .then((r) => r.json()).catch(() => null);
+  return g?.data?.[0]?.url ?? null;
+}
+
+// Jogos sem capa (fora da Steam): procura uma no SteamGridDB, uma vez por jogo.
+async function covers(env, b, max = 6) {
+  if (!env.SGDB_API_KEY || !b.canQuery(2) || !b.canFetch(3)) return 0;
+  const pending = await all(env, b, `
+    SELECT id, name FROM games
+    WHERE steam_appid IS NULL AND looked_up = 1 AND image_url IS NULL AND img_tried = 0
+    ORDER BY thread_id IS NULL LIMIT ?`, max);
+  const out = [];
+  for (const g of pending) {
+    if (!b.canFetch(3)) break;
+    const url = await sgdbCover(env, b, g.name).catch(() => null);
+    out.push({ id: g.id, u: url });
+  }
+  if (out.length) await run(env, b, `
+    UPDATE games SET img_tried = 1,
+      image_url = (SELECT json_extract(j.value, '$.u') FROM json_each(?1) j WHERE json_extract(j.value, '$.id') = games.id),
+      dirty = CASE WHEN thread_id IS NOT NULL AND (SELECT json_extract(j.value, '$.u') FROM json_each(?1) j WHERE json_extract(j.value, '$.id') = games.id) IS NOT NULL THEN 1 ELSE dirty END
+    WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(out));
+  return out.length;
+}
 
 // Classifica jogos ainda não checados (acha o appid pelo nome, se precisar, e lê as categorias).
 // Quem já tem post vem primeiro, pra limpar o fórum; depois os com mais gente.
@@ -516,6 +553,15 @@ async function cmdCenso(env, it) {
     game = await first(env, b,
       `INSERT INTO games (name, norm, steam_appid, looked_up, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *`,
       r.name.slice(0, 100), norm(r.name), r.appid ?? null, r.appid ? 1 : 0, uid, now());
+  }
+  if (sub === 'capa') {
+    const url = String(opt(it.data.options, 'url')?.value ?? '').trim();
+    if (url && !/^https:\/\/\S+$/i.test(url)) return editOriginal(env, b, it.token, { content: 'A capa tem que ser um link https direto pra imagem.' });
+    await run(env, b, `UPDATE games SET image_url = ?, img_tried = 1, dirty = CASE WHEN thread_id IS NOT NULL THEN 1 ELSE dirty END WHERE id = ?`, url || null, game.id);
+    game.image_url = url || null;
+    if (game.thread_id) await refresh(env, b, game, await rowsFor(env, b, game.id));
+    await run(env, b, `UPDATE games SET dirty = 0 WHERE id = ?`, game.id);
+    return editOriginal(env, b, it.token, { content: url ? `Capa de **${game.name}** trocada.` : `Capa de **${game.name}** removida.` });
   }
   const value = { liberar: 1, barrar: 0, auto: null }[sub];
   await run(env, b, `UPDATE games SET override = ? WHERE id = ?`, value, game.id);
@@ -736,6 +782,7 @@ export default {
       try { await syncUser(env, b, link); } catch (e) { console.log(String(e)); }
     }
     try { await classify(env, b); } catch (e) { console.log(String(e)); }
+    try { await covers(env, b); } catch (e) { console.log(String(e)); }
     await processDirty(env, b);
   },
 };

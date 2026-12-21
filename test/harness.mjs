@@ -19,7 +19,7 @@ const kp = await wc.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'veri
 const pub = Buffer.from(await wc.subtle.exportKey('raw', kp.publicKey)).toString('hex');
 const env = {
   DB, DISCORD_PUBLIC_KEY: pub, DISCORD_APP_ID: 'APP', DISCORD_BOT_TOKEN: 'tok', DISCORD_CLIENT_SECRET: 'sec',
-  STEAM_API_KEY: 'k', STATE_SECRET: 's3cret', FORUM_CHANNEL_ID: 'FORUM', GUILD_ID: 'G',
+  STEAM_API_KEY: 'k', STATE_SECRET: 's3cret', SGDB_API_KEY: 'sg', FORUM_CHANNEL_ID: 'FORUM', GUILD_ID: 'G',
   MIN_AUTO_POST: '2', MIN_STEAM_HOURS: '2',
 };
 
@@ -43,6 +43,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.includes('GetWishlist')) return ok({ response: { items: [{ appid: 1086940 }, { appid: 570 }] } });
   if (url.endsWith('/channels/FORUM') && (init.method ?? 'GET') === 'GET') return ok({ id: 'FORUM', available_tags: [{ id: 'TG-S', name: 'Steam' }, { id: 'TG-F', name: 'fora da steam' }] });
   if (init.method === 'PATCH' && /\/channels\/[^/]+$/.test(url)) { globalThis.retagged = (globalThis.retagged ?? []).concat({ id: url.split('/').pop(), ...JSON.parse(init.body) }); return ok({}); }
+  if (url.includes('steamgriddb.com/api/v2/search')) return ok({ success: true, data: [{ id: 42, name: decodeURIComponent(url.split('/').pop()) }] });
+  if (url.includes('steamgriddb.com/api/v2/grids')) return ok({ success: true, data: [{ url: 'https://cdn2.steamgriddb.com/grid/capa.png' }] });
   if (url.includes('appdetails')) {
     const id = Number(new URL(url).searchParams.get('appids'));
     const cats = { 570: [{ id: 1, description: 'Multi-player' }], 413150: [{ id: 2, description: 'Single-player' }, { id: 9, description: 'Co-op' }],

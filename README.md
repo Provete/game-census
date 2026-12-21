@@ -8,6 +8,7 @@ Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC l
 
 - **Um post por jogo** no fórum. A prévia na lista já mostra o contador (`■ 5 têm · ◩ 2 querem`), e dentro do post ficam os nomes e a capa da Steam.
 - **Botões** em cada post: **■ Tenho**, **◩ Quero** e **□ Sair**. O que a pessoa marca à mão sempre vence a sincronização automática.
+- **Capas**: jogos da Steam usam a capa da loja. Para os de fora da Steam, o bot procura uma no [SteamGridDB](https://www.steamgriddb.com) se você cadastrar o segredo opcional `SGDB_API_KEY` (grátis em *Preferences → API*). Dá para trocar qualquer capa com `/censo capa`.
 - **Tags do fórum**: cada post recebe a tag **steam** ou **fora da steam**, para filtrar no canal. Crie as duas tags no fórum com esses nomes (ou mude em `TAG_STEAM` e `TAG_OUTSIDE`); o bot acha os IDs sozinho e marca também os posts antigos.
 - **Steam**: cada pessoa autoriza uma vez (OAuth do Discord com o escopo `connections`). O bot descobre a conta Steam conectada, conta os jogos com 2h ou mais e põe a wishlist em "quer". Depois disso, ressincroniza sozinho uma vez por dia. O perfil Steam precisa estar com os detalhes de jogos públicos.
 - **Só jogos que dá para jogar junto ou que rendem conversa.** O bot consulta cada jogo na loja da Steam. Entra se tiver alguma categoria de multiplayer (online, LAN, co-op, PvP, split screen, MMO) ou, sendo só single player, se tiver nota no Metacritic, sinal de que teve imprensa e hype. Single player sem Metacritic não ganha post, e se já tiver um, o post é apagado. Jogos fora da Steam (LoL, Minecraft, Roblox) passam, porque não dá para checar. Para os casos que a regra errar, existe o `/censo`.
@@ -26,7 +27,7 @@ Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC l
 | `/steam vincular` | Manda o link de autorização (só para quem pediu). |
 | `/steam sincronizar` | Atualiza a sua Steam agora. |
 | `/steam desvincular` | Tira da contagem tudo que veio da sua Steam. O que você marcou à mão fica. |
-| `/censo liberar\|barrar\|auto <nome>` | Exceção manual: força um jogo a entrar, tira e apaga o post, ou volta para a regra automática. Só aparece para quem pode gerenciar o servidor. |
+| `/censo liberar\|barrar\|auto <nome>` e `/censo capa <nome> [url]` | Exceção manual: força um jogo a entrar, tira e apaga o post, volta para a regra automática, ou troca a capa. Só aparece para quem pode gerenciar o servidor. |
 | `/painel-steam` | Posta no canal uma mensagem fixa com o botão "Vincular Steam". Só aparece para quem pode gerenciar o servidor. |
 
 ## Instalação
@@ -60,6 +61,7 @@ Se o seu banco foi criado antes do filtro de multiplayer, rode também as migra�
 npx wrangler d1 execute game-census --remote --file migrations/0002_multiplayer.sql
 npx wrangler d1 execute game-census --remote --file migrations/0003_override.sql
 npx wrangler d1 execute game-census --remote --file migrations/0004_tags.sql
+npx wrangler d1 execute game-census --remote --file migrations/0005_covers.sql
 ```
 
 ### 3. Segredos
@@ -81,6 +83,7 @@ npx wrangler secret put STATE_SECRET
 | `DISCORD_CLIENT_SECRET` | *OAuth2 → Reset Secret*. |
 | `STEAM_API_KEY` | [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey). Uma chave só, a de quem hospeda o bot. A conta precisa ter o Steam Guard no celular e não pode ser limitada. Os membros não precisam de chave. |
 | `STATE_SECRET` | Qualquer texto aleatório comprido. Serve para assinar o link de vínculo da Steam. |
+| `SGDB_API_KEY` | Opcional. [steamgriddb.com](https://www.steamgriddb.com) → *Preferences → API*. Capas para jogos fora da Steam. |
 
 Para gerar o `STATE_SECRET` sem ele aparecer na tela:
 - PowerShell: `-join ((48..57)+(97..122) | Get-Random -Count 40 | % {[char]$_}) | npx wrangler secret put STATE_SECRET`
