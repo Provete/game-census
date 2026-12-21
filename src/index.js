@@ -13,6 +13,8 @@ const cfg = (env) => ({
   minSteamHours: Number(env.MIN_STEAM_HOURS ?? 2), // horas mínimas na Steam pra contar como "joga"
   syncEveryHours: Number(env.SYNC_EVERY_HOURS ?? 24),
   botName: env.BOT_NAME || 'game-census',      // nome que aparece na página do vínculo da Steam
+  tagSteam: (env.TAG_STEAM || 'steam').toLowerCase(),          // nomes das tags do fórum (criadas à mão no canal)
+  tagOutside: (env.TAG_OUTSIDE || 'fora da steam').toLowerCase(),
 });
 
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -140,14 +142,38 @@ async function rowsFor(env, b, gameId) {
 
 // Cria o post no fórum. A mensagem inicial de um post tem o mesmo id do post.
 async function publish(env, b, game, rows) {
+  const kind = tagKind(game);
+  const tags = kind ? await forumTags(env, b) : null;
+  const applied = tagIds(tags, kind);
   const res = await discord(env, b, 'POST', `/channels/${cfg(env).forum}/threads`, {
     name: game.name.slice(0, 100),
     auto_archive_duration: 10080,
+    applied_tags: applied,
     message: render(game, rows),
   });
+  game.tag_state = applied.length ? kind : null;
   if (!res.ok) throw new Error(`publicar ${game.name}: ${res.status} ${JSON.stringify(res.data)}`);
   return res.data.id;
 }
+
+// ---------- tags do fórum: "steam" x "fora da steam" ----------
+// Os IDs das tags vêm do próprio canal (1 chamada por execução, quando precisa).
+let tagCache;
+async function forumTags(env, b) {
+  if (tagCache) return tagCache;
+  if (!b.canFetch(2)) return null;
+  const r = await discord(env, b, 'GET', `/channels/${cfg(env).forum}`);
+  if (!r.ok) return null;
+  const byName = new Map((r.data.available_tags ?? []).map((t) => [String(t.name).toLowerCase(), t.id]));
+  tagCache = { steam: byName.get(cfg(env).tagSteam) ?? null, outside: byName.get(cfg(env).tagOutside) ?? null };
+  return tagCache;
+}
+// 'steam' | 'fora' | null (ainda não procurado na loja)
+const tagKind = (g) => (g.steam_appid ? 'steam' : g.looked_up ? 'fora' : null);
+const tagIds = (tags, kind) => {
+  const id = kind === 'steam' ? tags?.steam : kind === 'fora' ? tags?.outside : null;
+  return id ? [id] : [];
+};
 
 // Atualiza o post; desarquiva se precisar; se o post foi apagado, devolve null (republica depois).
 async function refresh(env, b, game, rows) {
@@ -207,7 +233,7 @@ async function processDirty(env, b) {
     const rows = byGame.get(g.id) ?? [];
     try {
       const t = g.thread_id ? await refresh(env, b, g, rows) : await publish(env, b, g, rows);
-      done.push({ id: g.id, t });
+      done.push({ id: g.id, t, k: g.tag_state ?? null });
     } catch (err) {
       if (String(err.message).startsWith('budget')) break;
       console.log(String(err));
@@ -216,10 +242,37 @@ async function processDirty(env, b) {
   if (done.length) {
     await run(env, b, `
       UPDATE games SET dirty = 0,
-        thread_id = (SELECT json_extract(value, '$.t') FROM json_each(?1) WHERE json_extract(value, '$.id') = games.id)
+        thread_id = (SELECT json_extract(value, '$.t') FROM json_each(?1) WHERE json_extract(value, '$.id') = games.id),
+        tag_state = (SELECT json_extract(value, '$.k') FROM json_each(?1) WHERE json_extract(value, '$.id') = games.id)
       WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(done));
   }
-  return removed.length + done.length;
+  return removed.length + done.length + await retag(env, b);
+}
+
+// Posts que ainda não têm a tag certa (os antigos, ou um jogo que acabou de ser achado na Steam).
+async function retag(env, b) {
+  if (!b.canQuery(2) || !b.canFetch(3)) return 0;
+  const tags = await forumTags(env, b);
+  if (!tags || (!tags.steam && !tags.outside)) return 0;
+  const games = await all(env, b, `
+    SELECT id, thread_id, steam_appid, looked_up, tag_state FROM games
+    WHERE thread_id IS NOT NULL
+      AND COALESCE(tag_state, '') != (CASE WHEN steam_appid IS NOT NULL THEN 'steam' WHEN looked_up = 1 THEN 'fora' ELSE '' END)
+    LIMIT ?`, Math.max(0, Math.min(15, b.f - 1)));
+  const done = [];
+  for (const g of games) {
+    if (!b.canFetch(1)) break;
+    const kind = tagKind(g);
+    const applied = tagIds(tags, kind);
+    if (!applied.length) continue;
+    // archived:false junto: post arquivado só aceita mudança se for desarquivado na mesma chamada
+    const r = await discord(env, b, 'PATCH', `/channels/${g.thread_id}`, { applied_tags: applied, archived: false });
+    if (r.ok) done.push({ id: g.id, k: kind }); else console.log(`tag ${g.id}: ${r.status} ${JSON.stringify(r.data)}`);
+  }
+  if (done.length) await run(env, b, `
+    UPDATE games SET tag_state = (SELECT json_extract(value, '$.k') FROM json_each(?1) WHERE json_extract(value, '$.id') = games.id)
+    WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(done));
+  return done.length;
 }
 
 // ---------- multiplayer ou só single player? ----------
@@ -443,7 +496,7 @@ async function cmdAdicionar(env, it) {
   }
   const rows = await rowsFor(env, b, game.id);
   const t = await publish(env, b, game, rows);
-  await run(env, b, `UPDATE games SET thread_id = ?, dirty = 0 WHERE id = ?`, t, game.id);
+  await run(env, b, `UPDATE games SET thread_id = ?, dirty = 0, tag_state = ? WHERE id = ?`, t, game.tag_state ?? null, game.id);
   return editOriginal(env, b, it.token, { content: `Registrado no censo: <#${t}>. Aperta ■ Tenho se você tem.` });
 }
 
@@ -469,7 +522,7 @@ async function cmdCenso(env, it) {
   game.override = value;
   if (sub === 'liberar' && !game.thread_id) {
     const t = await publish(env, b, game, await rowsFor(env, b, game.id));
-    await run(env, b, `UPDATE games SET thread_id = ?, dirty = 0 WHERE id = ?`, t, game.id);
+    await run(env, b, `UPDATE games SET thread_id = ?, dirty = 0, tag_state = ? WHERE id = ?`, t, game.tag_state ?? null, game.id);
     return editOriginal(env, b, it.token, { content: `**${game.name}** liberado: <#${t}>` });
   }
   if (sub === 'barrar' && game.thread_id) {

@@ -122,6 +122,12 @@ assert.equal(db.prepare(`SELECT thread_id FROM games WHERE id = ?`).get(adv.id).
 await send(censo('liberar', `g:${adv.id}`, member('U5'))); await flush();
 assert.match(globalThis.lastFollowup.content, /Só quem gerencia/);
 console.log('✓ /censo liberar e barrar funcionam e só pra quem gerencia o servidor');
+// tags
+const tagOf = (norm) => db.prepare(`SELECT tag_state FROM games WHERE norm = ?`).get(norm)?.tag_state;
+for (let i = 0; i < 6; i++) { await cron(); await flush(); }
+assert.equal(tagOf('baldur s gate 3'), 'steam'); assert.equal(tagOf('league of legends'), 'fora');
+assert.ok(globalThis.lastPost.applied_tags !== undefined);
+console.log('✓ tags: BG3 →', tagOf('baldur s gate 3'), '| LoL →', tagOf('league of legends'), '| retags:', (globalThis.retagged ?? []).length);
 console.log('\nTUDO OK');
 
 // seed dos perfis + cron publica quem tem 2+ e busca capa

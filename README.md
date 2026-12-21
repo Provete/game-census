@@ -8,6 +8,7 @@ Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC l
 
 - **Um post por jogo** no fórum. A prévia na lista já mostra o contador (`■ 5 têm · ◩ 2 querem`), e dentro do post ficam os nomes e a capa da Steam.
 - **Botões** em cada post: **■ Tenho**, **◩ Quero** e **□ Sair**. O que a pessoa marca à mão sempre vence a sincronização automática.
+- **Tags do fórum**: cada post recebe a tag **steam** ou **fora da steam**, para filtrar no canal. Crie as duas tags no fórum com esses nomes (ou mude em `TAG_STEAM` e `TAG_OUTSIDE`); o bot acha os IDs sozinho e marca também os posts antigos.
 - **Steam**: cada pessoa autoriza uma vez (OAuth do Discord com o escopo `connections`). O bot descobre a conta Steam conectada, conta os jogos com 2h ou mais e põe a wishlist em "quer". Depois disso, ressincroniza sozinho uma vez por dia. O perfil Steam precisa estar com os detalhes de jogos públicos.
 - **Só jogos que dá para jogar junto ou que rendem conversa.** O bot consulta cada jogo na loja da Steam. Entra se tiver alguma categoria de multiplayer (online, LAN, co-op, PvP, split screen, MMO) ou, sendo só single player, se tiver nota no Metacritic, sinal de que teve imprensa e hype. Single player sem Metacritic não ganha post, e se já tiver um, o post é apagado. Jogos fora da Steam (LoL, Minecraft, Roblox) passam, porque não dá para checar. Para os casos que a regra errar, existe o `/censo`.
 - **Quando um jogo ganha post:**
@@ -58,6 +59,7 @@ Se o seu banco foi criado antes do filtro de multiplayer, rode também as migra�
 ```
 npx wrangler d1 execute game-census --remote --file migrations/0002_multiplayer.sql
 npx wrangler d1 execute game-census --remote --file migrations/0003_override.sql
+npx wrangler d1 execute game-census --remote --file migrations/0004_tags.sql
 ```
 
 ### 3. Segredos
@@ -132,6 +134,8 @@ Os dois arquivos ficam fora do Git porque têm IDs e nomes de pessoas.
 | `MIN_STEAM_HOURS` | `2` | Horas mínimas na Steam para contar como "tem". |
 | `SYNC_EVERY_HOURS` | `24` | De quanto em quanto tempo a Steam de cada pessoa é ressincronizada. |
 | `BOT_NAME` | `game-census` | Nome que aparece no topo da página de vínculo da Steam. |
+| `TAG_STEAM` | `steam` | Nome da tag do fórum para jogos da Steam. |
+| `TAG_OUTSIDE` | `fora da steam` | Nome da tag para jogos que não estão na Steam. |
 
 ## Limites do plano grátis
 

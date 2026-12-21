@@ -41,6 +41,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.includes('/messages/') && init.method === 'PATCH') { globalThis.lastPatch = JSON.parse(init.body); return ok({}); }
   if (url.includes('GetOwnedGames')) { const sid = new URL(url).searchParams.get('steamid'); return ok({ response: steamLib[sid] ? { games: steamLib[sid] } : {} }); }
   if (url.includes('GetWishlist')) return ok({ response: { items: [{ appid: 1086940 }, { appid: 570 }] } });
+  if (url.endsWith('/channels/FORUM') && (init.method ?? 'GET') === 'GET') return ok({ id: 'FORUM', available_tags: [{ id: 'TG-S', name: 'Steam' }, { id: 'TG-F', name: 'fora da steam' }] });
+  if (init.method === 'PATCH' && /\/channels\/[^/]+$/.test(url)) { globalThis.retagged = (globalThis.retagged ?? []).concat({ id: url.split('/').pop(), ...JSON.parse(init.body) }); return ok({}); }
   if (url.includes('appdetails')) {
     const id = Number(new URL(url).searchParams.get('appids'));
     const cats = { 570: [{ id: 1, description: 'Multi-player' }], 413150: [{ id: 2, description: 'Single-player' }, { id: 9, description: 'Co-op' }],
