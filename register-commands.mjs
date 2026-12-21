@@ -32,6 +32,8 @@ const commands = [
       { type: 1, name: 'liberar', description: 'Força o jogo a entrar no censo', options: [nome('Jogo')] },
       { type: 1, name: 'barrar', description: 'Tira o jogo do censo e apaga o post', options: [nome('Jogo')] },
       { type: 1, name: 'auto', description: 'Volta o jogo pra regra automática', options: [nome('Jogo')] },
+      { type: 1, name: 'ranking', description: 'Cria/recria o post do ranking e fixa ele no topo do fórum' },
+      { type: 1, name: 'capas', description: 'Busca agora as capas que faltam nos posts (SteamGridDB)' },
       { type: 1, name: 'capa', description: 'Troca a imagem do post (link https direto pra imagem; vazio remove)', options: [nome('Jogo'), { type: 3, name: 'url', description: 'Link da imagem', required: false }] },
     ],
   },

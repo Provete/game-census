@@ -20,8 +20,26 @@ const pub = Buffer.from(await wc.subtle.exportKey('raw', kp.publicKey)).toString
 const env = {
   DB, DISCORD_PUBLIC_KEY: pub, DISCORD_APP_ID: 'APP', DISCORD_BOT_TOKEN: 'tok', DISCORD_CLIENT_SECRET: 'sec',
   STEAM_API_KEY: 'k', STATE_SECRET: 's3cret', SGDB_API_KEY: 'sg', FORUM_CHANNEL_ID: 'FORUM', GUILD_ID: 'G',
-  MIN_AUTO_POST: '2', MIN_STEAM_HOURS: '2',
+  MIN_AUTO_POST: '2', MIN_STEAM_HOURS: '2', PRESENCE_GAMES: 'Minecraft', TOP_N: '3',
 };
+
+// ---- gateway falso (WebSocket) ----
+globalThis.presences = [];
+class FakeWS {
+  constructor() { this.l = {}; this.sent = []; }
+  addEventListener(t, f) { (this.l[t] ??= []).push(f); }
+  emit(t, ev) { for (const f of this.l[t] ?? []) f(ev); }
+  accept() { setTimeout(() => this.emit('message', { data: JSON.stringify({ op: 10, d: { heartbeat_interval: 41250 } }) }), 0); }
+  send(x) {
+    const p = JSON.parse(x); this.sent.push(p);
+    if (p.op === 2) {
+      globalThis.identify = p.d;
+      setTimeout(() => this.emit('message', { data: JSON.stringify({ op: 0, s: 1, t: 'READY', d: {} }) }), 0);
+      setTimeout(() => this.emit('message', { data: JSON.stringify({ op: 0, s: 2, t: 'GUILD_CREATE', d: { id: 'G', presences: globalThis.presences } }) }), 1);
+    }
+  }
+  close() { this.closed = true; }
+}
 
 // ---- fetch falso ----
 export const calls = [];
@@ -34,6 +52,8 @@ const steamLib = {
 globalThis.fetch = async (url, init = {}) => {
   url = String(url); calls.push(`${init.method ?? 'GET'} ${url.replace(/key=[^&]+/, 'key=…')}`);
   const ok = (d) => new Response(JSON.stringify(d), { status: 200 });
+  if (url.startsWith('https://gateway.discord.gg')) { globalThis.gatewayHits = (globalThis.gatewayHits ?? 0) + 1; return { status: 101, webSocket: new FakeWS() }; }
+  if (url.endsWith('/guilds/G/threads/active')) return ok({ threads: [{ id: 'T-PIN', parent_id: 'FORUM', flags: 2 }, { id: 'T-OUT', parent_id: 'OUTRO', flags: 2 }] });
   if (url.includes('/threads') && init.method === 'POST') {
     const body = JSON.parse(init.body); globalThis.lastPost = body; return ok({ id: String(threadSeq++), name: body.name });
   }
@@ -41,7 +61,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.includes('/messages/') && init.method === 'PATCH') { globalThis.lastPatch = JSON.parse(init.body); return ok({}); }
   if (url.includes('GetOwnedGames')) { const sid = new URL(url).searchParams.get('steamid'); return ok({ response: steamLib[sid] ? { games: steamLib[sid] } : {} }); }
   if (url.includes('GetWishlist')) return ok({ response: { items: [{ appid: 1086940 }, { appid: 570 }] } });
-  if (url.endsWith('/channels/FORUM') && (init.method ?? 'GET') === 'GET') return ok({ id: 'FORUM', available_tags: [{ id: 'TG-S', name: 'Steam' }, { id: 'TG-F', name: 'fora da steam' }] });
+  if (url.endsWith('/channels/FORUM') && (init.method ?? 'GET') === 'GET') return ok({ id: 'FORUM', available_tags: [{ id: 'TG-S', name: 'Steam' }, { id: 'TG-F', name: 'fora da steam' }, { id: 'TG-T', name: 'top 10' }] });
   if (init.method === 'PATCH' && /\/channels\/[^/]+$/.test(url)) { globalThis.retagged = (globalThis.retagged ?? []).concat({ id: url.split('/').pop(), ...JSON.parse(init.body) }); return ok({}); }
   if (url.includes('steamgriddb.com/api/v2/search')) return ok({ success: true, data: [{ id: 42, name: decodeURIComponent(url.split('/').pop()) }] });
   if (url.includes('steamgriddb.com/api/v2/grids')) return ok({ success: true, data: [{ url: 'https://cdn2.steamgriddb.com/grid/capa.png' }] });

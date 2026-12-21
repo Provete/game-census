@@ -125,7 +125,7 @@ console.log('✓ /censo liberar e barrar funcionam e só pra quem gerencia o ser
 // tags
 const tagOf = (norm) => db.prepare(`SELECT tag_state FROM games WHERE norm = ?`).get(norm)?.tag_state;
 for (let i = 0; i < 6; i++) { await cron(); await flush(); }
-assert.equal(tagOf('baldur s gate 3'), 'steam'); assert.equal(tagOf('league of legends'), 'fora');
+assert.match(tagOf('baldur s gate 3'), /^steam/); assert.equal(tagOf('league of legends'), 'fora');
 assert.ok(globalThis.lastPost.applied_tags !== undefined);
 console.log('✓ tags: BG3 →', tagOf('baldur s gate 3'), '| LoL →', tagOf('league of legends'), '| retags:', (globalThis.retagged ?? []).length);
 // capas fora da Steam
@@ -136,6 +136,55 @@ assert.equal(globalThis.lastPatch.embeds[0].image.url !== undefined, true);
 await send({ type: 2, member: { user: { id: 'ADM' }, permissions: '32' }, data: { name: 'censo', options: [{ name: 'capa', type: 1, options: [{ name: 'nome', value: `g:${lol.id}` }, { name: 'url', value: 'https://exemplo.com/lol.png' }] }] } }); await flush();
 assert.equal(db.prepare(`SELECT image_url FROM games WHERE id = ?`).get(lol.id).image_url, 'https://exemplo.com/lol.png');
 console.log('✓ capas: SteamGridDB pros jogos fora da Steam e /censo capa pra trocar');
+r = await send({ type: 2, member: { user: { id: 'ADM' }, permissions: '32' }, data: { name: 'censo', options: [{ name: 'capas', type: 1 }] } }); await flush();
+assert.match(globalThis.lastFollowup.content, /Procurei capa/); console.log('  /censo capas →', globalThis.lastFollowup.content);
+
+// ranking fixado + tag de top
+globalThis.retagged = [];
+r = await send({ type: 2, member: { user: { id: 'ADM' }, permissions: '32' }, data: { name: 'censo', options: [{ name: 'ranking', type: 1 }] } }); await flush();
+assert.match(globalThis.lastFollowup.content, /Ranking fixado/); assert.match(globalThis.lastFollowup.content, /T-PIN/);
+const rk = db.prepare(`SELECT value FROM meta WHERE key = 'ranking_thread'`).get().value;
+assert.equal(globalThis.lastPost.name, '📊 ranking');
+assert.ok(globalThis.retagged.some((x) => x.id === 'T-PIN' && x.flags === 0), 'desafixou o pin antigo');
+assert.ok(globalThis.retagged.some((x) => x.id === rk && x.flags === 2 && x.locked), 'fixou e trancou o ranking');
+assert.ok(!globalThis.retagged.some((x) => x.id === 'T-OUT'), 'não mexe em pin de outro canal');
+console.log('  ranking:\n' + globalThis.lastPost.message.embeds[0].description);
+const tops = db.prepare(`SELECT name, tag_state FROM games WHERE top = 1`).all();
+assert.ok(tops.length >= 1 && tops.length <= 3 && tops.every((g) => g.tag_state.endsWith('+top')), 'topo recebe +top');
+console.log('✓ /censo ranking: cria, desafixa o antigo, fixa; top', tops.map((g) => g.name).join(', '), 'com a tag');
+// ranking só é reescrito quando muda
+calls.length = 0; await cron(); await flush();
+assert.ok(!calls.some((c) => c.includes(`/channels/${rk}/messages/${rk}`)), 'sem mudança, não edita');
+// presença: Minecraft
+db.prepare(`INSERT INTO games (name, norm, looked_up, thread_id, created_at) VALUES ('Minecraft', 'minecraft', 1, 'T-MC', 0)`).run();
+const mc = db.prepare(`SELECT id FROM games WHERE norm = 'minecraft'`).get().id;
+db.prepare(`INSERT INTO entries VALUES (?, 'P-SAIU', 'fora', 'manual', 0), (?, 'P-QUER', 'quer', 'perfil', 0)`).run(mc, mc);
+globalThis.presences = [
+  { user: { id: 'P1' }, activities: [{ type: 0, name: 'Minecraft' }] },
+  { user: { id: 'P2' }, activities: [{ type: 4, name: 'Custom Status', state: 'minecraft' }, { type: 0, name: 'Minecraft Launcher' }] },
+  { user: { id: 'P-SAIU' }, activities: [{ type: 0, name: 'Minecraft' }] },
+  { user: { id: 'P-QUER' }, activities: [{ type: 0, name: 'Minecraft' }] },
+  { user: { id: 'P3' }, activities: [{ type: 0, name: 'VALORANT' }] },
+  { user: { id: 'P4' }, activities: [{ type: 2, name: 'Spotify', details: 'Minecraft OST' }] },
+];
+calls.length = 0; await cron(); await flush();
+assert.equal(globalThis.identify.intents, 257);
+const mcRows = Object.fromEntries(db.prepare(`SELECT user_id, status, source FROM entries WHERE game_id = ?`).all(mc).map((x) => [x.user_id, x.status + '/' + x.source]));
+console.log('  Minecraft depois da presença:', mcRows);
+assert.equal(mcRows.P1, 'joga/perfil'); assert.equal(mcRows.P2, 'joga/perfil');
+assert.equal(mcRows['P-SAIU'], 'fora/manual', 'quem clicou Sair não volta');
+assert.equal(mcRows['P-QUER'], 'joga/perfil', 'quer → joga quando é visto jogando');
+assert.ok(!mcRows.P4, 'ouvindo Spotify não conta');
+assert.equal(db.prepare(`SELECT COUNT(*) n FROM entries e JOIN games g ON g.id = e.game_id WHERE g.norm = 'league of legends' AND e.user_id = 'P3'`).get().n, 0, 'só Minecraft');
+assert.ok(calls.some((c) => c.includes('/channels/T-MC/messages/T-MC')), 'post do Minecraft atualizado');
+assert.ok(calls.some((c) => c.includes(`/channels/${rk}/messages/${rk}`)), 'ranking reescrito');
+assert.match(globalThis.lastPatch.embeds?.[0]?.description ?? '', /T-MC> ◆ — ■ 3/);
+console.log('✓ presença: Minecraft conta quem está jogando, respeita Sair, ignora outros jogos; ranking atualiza');
+// gateway fora do ar não quebra o cron
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (u, i) => String(u).startsWith('https://gateway') ? new Response('', { status: 500 }) : realFetch(u, i);
+await cron(); await flush(); globalThis.fetch = realFetch;
+console.log('✓ gateway falhando: cron segue');
 console.log('\nTUDO OK');
 
 // seed dos perfis + cron publica quem tem 2+ e busca capa

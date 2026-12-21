@@ -10,6 +10,8 @@ Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC l
 - **Botões** em cada post: **■ Tenho**, **◩ Quero** e **□ Sair**. O que a pessoa marca à mão sempre vence a sincronização automática.
 - **Capas**: jogos da Steam usam a capa da loja. Para os de fora da Steam, o bot procura uma no [SteamGridDB](https://www.steamgriddb.com) se você cadastrar o segredo opcional `SGDB_API_KEY` (grátis em *Preferences → API*). Dá para trocar qualquer capa com `/censo capa`.
 - **Tags do fórum**: cada post recebe a tag **steam** ou **fora da steam**, para filtrar no canal. Crie as duas tags no fórum com esses nomes (ou mude em `TAG_STEAM` e `TAG_OUTSIDE`); o bot acha os IDs sozinho e marca também os posts antigos.
+- **Ranking fixado**: o fórum do Discord só ordena por atividade ou data, então o bot mantém um post **📊 ranking** fixado no topo, com os 25 jogos mais jogados (■ têm, ◩ querem, ◆ fora da Steam) e link para cada post. Ele se reescreve sozinho quando algum contador muda. Os 10 primeiros (`TOP_N`) ganham a tag **top 10**, para filtrar. Crie a tag com esse nome (ou mude em `TAG_TOP`) e rode `/censo ranking` uma vez para criar e fixar o post; ele tira o pin de outro post do fórum, porque o Discord só deixa um.
+- **Presença (jogos fora da Steam)**: para os jogos de `PRESENCE_GAMES` (padrão: nenhum; aqui, `Minecraft`), o bot olha a cada 15 minutos quem aparece "Jogando ..." no status do Discord e conta essa pessoa como ■ tem. Ele conecta no gateway, lê a lista de quem está online e desconecta; não fica ligado. Precisa da **Presence Intent** ligada em *Bot → Privileged Gateway Intents* no Developer Portal (sem pedido de acesso abaixo de 10.000 usuários). Quem clicou □ Sair no post nunca é recontado, e a pessoa precisa estar com a atividade visível no Discord.
 - **Steam**: cada pessoa autoriza uma vez (OAuth do Discord com o escopo `connections`). O bot descobre a conta Steam conectada, conta os jogos com 2h ou mais e põe a wishlist em "quer". Depois disso, ressincroniza sozinho uma vez por dia. O perfil Steam precisa estar com os detalhes de jogos públicos.
 - **Só jogos que dá para jogar junto ou que rendem conversa.** O bot consulta cada jogo na loja da Steam. Entra se tiver alguma categoria de multiplayer (online, LAN, co-op, PvP, split screen, MMO) ou, sendo só single player, se tiver nota no Metacritic, sinal de que teve imprensa e hype. Single player sem Metacritic não ganha post, e se já tiver um, o post é apagado. Jogos fora da Steam (LoL, Minecraft, Roblox) passam, porque não dá para checar. Para os casos que a regra errar, existe o `/censo`.
 - **Quando um jogo ganha post:**
@@ -27,7 +29,7 @@ Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC l
 | `/steam vincular` | Manda o link de autorização (só para quem pediu). |
 | `/steam sincronizar` | Atualiza a sua Steam agora. |
 | `/steam desvincular` | Tira da contagem tudo que veio da sua Steam. O que você marcou à mão fica. |
-| `/censo liberar\|barrar\|auto <nome>` e `/censo capa <nome> [url]` | Exceção manual: força um jogo a entrar, tira e apaga o post, volta para a regra automática, ou troca a capa. Só aparece para quem pode gerenciar o servidor. |
+| `/censo liberar\|barrar\|auto <nome>` e `/censo capa <nome> [url]`, `/censo capas`, `/censo ranking` | Exceção manual: força um jogo a entrar, tira e apaga o post, volta para a regra automática, ou troca a capa. `/censo capas` busca agora as capas que faltam. `/censo ranking` cria e fixa o post do ranking. Só aparece para quem pode gerenciar o servidor. |
 | `/painel-steam` | Posta no canal uma mensagem fixa com o botão "Vincular Steam". Só aparece para quem pode gerenciar o servidor. |
 
 ## Instalação
@@ -62,6 +64,7 @@ npx wrangler d1 execute game-census --remote --file migrations/0002_multiplayer.
 npx wrangler d1 execute game-census --remote --file migrations/0003_override.sql
 npx wrangler d1 execute game-census --remote --file migrations/0004_tags.sql
 npx wrangler d1 execute game-census --remote --file migrations/0005_covers.sql
+npx wrangler d1 execute game-census --remote --file migrations/0006_ranking.sql
 ```
 
 ### 3. Segredos
@@ -117,7 +120,7 @@ Tem que sair `200 /jogo /steam /censo /painel-steam`.
 ### 6. Permissões do fórum
 
 Em *Editar canal → Permissões* no fórum do censo:
-- **cargo do bot**: Ver canal, Criar postagens, Enviar mensagens em postagens, Gerenciar postagens (para desarquivar posts antigos), Ler histórico, Inserir links;
+- **cargo do bot**: Ver canal, Criar postagens, Enviar mensagens em postagens, Gerenciar postagens (para desarquivar posts antigos e fixar o ranking), Ler histórico, Inserir links;
 - **@everyone**: negar *Criar postagens*, para todo jogo entrar pelo `/jogo adicionar`, já com os botões. Mantenha "Enviar mensagens em postagens" liberado para o pessoal conversar dentro dos posts.
 
 ## Contagem inicial (opcional)
@@ -139,10 +142,13 @@ Os dois arquivos ficam fora do Git porque têm IDs e nomes de pessoas.
 | `BOT_NAME` | `game-census` | Nome que aparece no topo da página de vínculo da Steam. |
 | `TAG_STEAM` | `steam` | Nome da tag do fórum para jogos da Steam. |
 | `TAG_OUTSIDE` | `fora da steam` | Nome da tag para jogos que não estão na Steam. |
+| `TAG_TOP` | `top 10` | Nome da tag para os jogos do topo do ranking. |
+| `TOP_N` | `10` | Quantos jogos do topo ganham essa tag. |
+| `PRESENCE_GAMES` | vazio | Jogos contados por quem aparece "Jogando ..." no status, separados por vírgula (ex.: `Minecraft`). Vazio desliga. |
 
 ## Limites do plano grátis
 
-Cada execução do Worker pode fazer até 50 chamadas externas e 50 consultas ao D1. O bot controla esse orçamento sozinho e deixa o resto para o ciclo seguinte. Na prática, são até 3 sincronizações de Steam por hora (cerca de 70 pessoas por dia) e uns 10 posts novos por hora, por causa do limite do Discord para criar tópicos.
+Cada execução do Worker pode fazer até 50 chamadas externas e 50 consultas ao D1. O bot controla esse orçamento sozinho e deixa o resto para o ciclo seguinte. Na prática, são até 3 sincronizações de Steam por ciclo (o ciclo roda a cada 15 minutos) e uns 10 posts novos por hora, por causa do limite do Discord para criar tópicos.
 
 ## Testes
 

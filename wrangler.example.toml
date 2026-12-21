@@ -2,9 +2,9 @@ name = "game-census"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
-# De hora em hora (minuto 17): sincroniza Steam vencida e atualiza posts pendentes
+# A cada 15 min: vê quem está jogando (presença), sincroniza Steam vencida, atualiza posts e o ranking
 [triggers]
-crons = ["17 * * * *"]
+crons = ["2,17,32,47 * * * *"]
 
 [[d1_databases]]
 binding = "DB"
@@ -19,6 +19,8 @@ MIN_AUTO_POST    = "2"   # jogo só da Steam precisa de 2+ pessoas; jogo do perf
 MIN_STEAM_HOURS  = "2"   # horas mínimas na Steam pra contar como "joga"
 SYNC_EVERY_HOURS = "24"
 BOT_NAME         = "game-census"   # aparece na página do vínculo da Steam
+PRESENCE_GAMES   = "Minecraft"   # jogos contados pelo "Jogando ..." do status, separados por vírgula; vazio desliga
+TOP_N            = "10"   # quantos jogos do topo do ranking ganham a tag "top 10"
 
 # Segredos (não ficam aqui; rodar uma vez cada):
 #   npx wrangler secret put DISCORD_PUBLIC_KEY

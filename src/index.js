@@ -15,6 +15,10 @@ const cfg = (env) => ({
   botName: env.BOT_NAME || 'game-census',      // nome que aparece na página do vínculo da Steam
   tagSteam: (env.TAG_STEAM || 'steam').toLowerCase(),          // nomes das tags do fórum (criadas à mão no canal)
   tagOutside: (env.TAG_OUTSIDE || 'fora da steam').toLowerCase(),
+  tagTop: (env.TAG_TOP || 'top 10').toLowerCase(),
+  topN: Number(env.TOP_N ?? 10),                  // quantos jogos do topo do ranking ganham a tag
+  // jogos contados por quem é visto jogando no status do Discord (separados por vírgula; vazio desliga)
+  presenceGames: String(env.PRESENCE_GAMES ?? '').split(',').map((x) => norm(x)).filter(Boolean),
 });
 
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -153,7 +157,7 @@ async function publish(env, b, game, rows) {
     applied_tags: applied,
     message: render(game, rows),
   });
-  game.tag_state = applied.length ? kind : null;
+  game.tag_state = tags ? kind : null;
   if (!res.ok) throw new Error(`publicar ${game.name}: ${res.status} ${JSON.stringify(res.data)}`);
   return res.data.id;
 }
@@ -167,14 +171,20 @@ async function forumTags(env, b) {
   const r = await discord(env, b, 'GET', `/channels/${cfg(env).forum}`);
   if (!r.ok) return null;
   const byName = new Map((r.data.available_tags ?? []).map((t) => [String(t.name).toLowerCase(), t.id]));
-  tagCache = { steam: byName.get(cfg(env).tagSteam) ?? null, outside: byName.get(cfg(env).tagOutside) ?? null };
+  const c = cfg(env);
+  tagCache = { steam: byName.get(c.tagSteam) ?? null, outside: byName.get(c.tagOutside) ?? null, top: byName.get(c.tagTop) ?? null };
   return tagCache;
 }
-// 'steam' | 'fora' | null (ainda não procurado na loja)
-const tagKind = (g) => (g.steam_appid ? 'steam' : g.looked_up ? 'fora' : null);
+// Estado das tags de um post: 'steam' | 'fora' | '' (ainda não procurado na loja), mais '+top' se estiver no topo do ranking.
+const tagKind = (g) => (g.steam_appid ? 'steam' : g.looked_up ? 'fora' : '') + (g.top ? '+top' : '');
+const TAG_SQL = `((CASE WHEN steam_appid IS NOT NULL THEN 'steam' WHEN looked_up = 1 THEN 'fora' ELSE '' END) || (CASE WHEN top = 1 THEN '+top' ELSE '' END))`;
 const tagIds = (tags, kind) => {
-  const id = kind === 'steam' ? tags?.steam : kind === 'fora' ? tags?.outside : null;
-  return id ? [id] : [];
+  const [base, top] = String(kind ?? '').split('+');
+  const ids = [];
+  if (base === 'steam' && tags?.steam) ids.push(tags.steam);
+  if (base === 'fora' && tags?.outside) ids.push(tags.outside);
+  if (top === 'top' && tags?.top) ids.push(tags.top);
+  return ids;
 };
 
 // Atualiza o post; desarquiva se precisar; se o post foi apagado, devolve null (republica depois).
@@ -191,8 +201,17 @@ async function refresh(env, b, game, rows) {
   throw new Error(`atualizar ${game.name}: ${res.status} ${JSON.stringify(res.data)}`);
 }
 
-// Publica jogos que atingiram o mínimo e atualiza posts marcados como sujos, dentro do orçamento.
+// Um ciclo de manutenção dos posts: publica/atualiza, refaz o ranking e acerta as tags.
 async function processDirty(env, b) {
+  let n = 0;
+  try { n += await updatePosts(env, b); } catch (e) { if (!String(e.message).startsWith('budget')) throw e; }
+  try { n += await rankingRefresh(env, b); } catch (e) { console.log(String(e)); }
+  try { n += await retag(env, b); } catch (e) { console.log(String(e)); }
+  return n;
+}
+
+// Publica jogos que atingiram o mínimo e atualiza posts marcados como sujos, dentro do orçamento.
+async function updatePosts(env, b) {
   if (!b.canQuery(3) || !b.canFetch(1)) return 0;
   const { minAutoPost } = cfg(env);
 
@@ -248,33 +267,192 @@ async function processDirty(env, b) {
         tag_state = (SELECT json_extract(value, '$.k') FROM json_each(?1) WHERE json_extract(value, '$.id') = games.id)
       WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(done));
   }
-  return removed.length + done.length + await retag(env, b);
+  return removed.length + done.length;
 }
 
-// Posts que ainda não têm a tag certa (os antigos, ou um jogo que acabou de ser achado na Steam).
+// Posts que ainda não têm as tags certas (os antigos, um jogo que acabou de ser achado na Steam,
+// ou que entrou/saiu do topo do ranking).
 async function retag(env, b) {
   if (!b.canQuery(2) || !b.canFetch(3)) return 0;
   const tags = await forumTags(env, b);
-  if (!tags || (!tags.steam && !tags.outside)) return 0;
+  if (!tags || (!tags.steam && !tags.outside && !tags.top)) return 0;
   const games = await all(env, b, `
-    SELECT id, thread_id, steam_appid, looked_up, tag_state FROM games
-    WHERE thread_id IS NOT NULL
-      AND COALESCE(tag_state, '') != (CASE WHEN steam_appid IS NOT NULL THEN 'steam' WHEN looked_up = 1 THEN 'fora' ELSE '' END)
+    SELECT id, thread_id, steam_appid, looked_up, top, tag_state FROM games
+    WHERE thread_id IS NOT NULL AND COALESCE(tag_state, '') != ${TAG_SQL}
     LIMIT ?`, Math.max(0, Math.min(15, b.f - 1)));
   const done = [];
   for (const g of games) {
     if (!b.canFetch(1)) break;
     const kind = tagKind(g);
-    const applied = tagIds(tags, kind);
-    if (!applied.length) continue;
     // archived:false junto: post arquivado só aceita mudança se for desarquivado na mesma chamada
-    const r = await discord(env, b, 'PATCH', `/channels/${g.thread_id}`, { applied_tags: applied, archived: false });
+    const r = await discord(env, b, 'PATCH', `/channels/${g.thread_id}`, { applied_tags: tagIds(tags, kind), archived: false });
     if (r.ok) done.push({ id: g.id, k: kind }); else console.log(`tag ${g.id}: ${r.status} ${JSON.stringify(r.data)}`);
   }
   if (done.length) await run(env, b, `
     UPDATE games SET tag_state = (SELECT json_extract(value, '$.k') FROM json_each(?1) WHERE json_extract(value, '$.id') = games.id)
     WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(done));
   return done.length;
+}
+
+// ---------- ranking: post fixado no topo do fórum ----------
+// O fórum do Discord só ordena por atividade ou data, então o "sort" vive num post fixado que o bot reescreve.
+const RANK_SIZE = 25;
+const hash = (str) => { let h = 5381; for (let i = 0; i < str.length; i++) h = (h * 33 + str.charCodeAt(i)) | 0; return String(h >>> 0); };
+
+async function rankingRows(env, b) {
+  return all(env, b, `
+    SELECT g.id, g.name, g.thread_id, g.steam_appid, g.top,
+      COALESCE(SUM(e.status = 'joga'), 0) AS joga, COALESCE(SUM(e.status = 'quer'), 0) AS quer
+    FROM games g LEFT JOIN entries e ON e.game_id = g.id
+    WHERE g.thread_id IS NOT NULL
+    GROUP BY g.id ORDER BY joga DESC, quer DESC, g.name COLLATE NOCASE LIMIT ?`, RANK_SIZE);
+}
+
+export function renderRanking(rows, topN) {
+  const lines = rows.map((g, i) =>
+    `\`${String(i + 1).padStart(2)}\` ${i < topN && g.joga > 0 ? '🔥' : '▫️'} <#${g.thread_id}>${g.steam_appid ? '' : ' ◆'} — ■ ${g.joga} · ◩ ${g.quer}`);
+  const lead = rows.filter((g) => g.joga > 0).slice(0, 3).map((g) => `${g.name} (${g.joga})`).join(' · ');
+  return {
+    content: lead ? `■ mais jogados: ${lead}` : '■ ninguém marcou nada ainda',
+    embeds: [{
+      title: 'Ranking do censo',
+      color: 0x7a1f1f,
+      description: lines.join('\n') || '*vazio*',
+      footer: { text: `■ têm · ◩ querem · ◆ fora da steam · 🔥 top ${topN} · atualiza sozinho` },
+    }],
+    allowed_mentions: { parse: [] },
+  };
+}
+
+// Recalcula o ranking, marca quem está no topo (pra tag) e reescreve o post fixado se algo mudou.
+async function rankingRefresh(env, b) {
+  if (!b.canQuery(4)) return 0;
+  const { topN } = cfg(env);
+  const rows = await rankingRows(env, b);
+  const top = rows.slice(0, topN).filter((g) => g.joga > 0).map((g) => g.id);
+  await run(env, b, `
+    UPDATE games SET top = CASE WHEN id IN (SELECT value FROM json_each(?1)) THEN 1 ELSE 0 END
+    WHERE top != CASE WHEN id IN (SELECT value FROM json_each(?1)) THEN 1 ELSE 0 END`, JSON.stringify(top));
+  const m = Object.fromEntries((await all(env, b, `SELECT key, value FROM meta WHERE key IN ('ranking_thread', 'ranking_hash')`)).map((r) => [r.key, r.value]));
+  if (!m.ranking_thread || !b.canFetch(1) || !b.canQuery(1)) return 0;
+  const msg = renderRanking(rows, topN);
+  const h = hash(JSON.stringify(msg));
+  if (h === m.ranking_hash) return 0;
+  const t = m.ranking_thread;
+  let r = await discord(env, b, 'PATCH', `/channels/${t}/messages/${t}`, msg);
+  if (!r.ok && r.data?.code === 50083 && b.canFetch(2)) {
+    await discord(env, b, 'PATCH', `/channels/${t}`, { archived: false });
+    r = await discord(env, b, 'PATCH', `/channels/${t}/messages/${t}`, msg);
+  }
+  if (r.status === 404) { await run(env, b, `DELETE FROM meta WHERE key IN ('ranking_thread', 'ranking_hash')`); return 0; }
+  if (!r.ok) { console.log(`ranking: ${r.status} ${JSON.stringify(r.data)}`); return 0; }
+  await setMeta(env, b, 'ranking_hash', h);
+  return 1;
+}
+
+async function setMeta(env, b, key, value) {
+  await run(env, b, `INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value);
+}
+
+// /censo ranking: cria (ou recria) o post do ranking, tira o pin de outro post e fixa o ranking.
+async function rankingCreate(env, b) {
+  const { forum, guild, topN } = cfg(env);
+  const rows = await rankingRows(env, b);
+  const msg = renderRanking(rows, topN);
+  const old = await first(env, b, `SELECT value FROM meta WHERE key = 'ranking_thread'`);
+  let t = null;
+  if (old?.value) {
+    const r = await discord(env, b, 'PATCH', `/channels/${old.value}/messages/${old.value}`, msg);
+    if (r.ok) t = old.value;
+  }
+  if (!t) {
+    const r = await discord(env, b, 'POST', `/channels/${forum}/threads`, { name: '📊 ranking', auto_archive_duration: 10080, message: msg });
+    if (!r.ok) throw new Error(`criar ranking: ${r.status} ${JSON.stringify(r.data)}`);
+    t = r.data.id;
+  }
+  // Fórum só aceita um post fixado: desafixa o que estiver lá.
+  const act = await discord(env, b, 'GET', `/guilds/${guild}/threads/active`);
+  const unpinned = [];
+  for (const th of act.ok ? act.data.threads ?? [] : []) {
+    if (th.parent_id !== forum || th.id === t || !(th.flags & 2)) continue;
+    const r = await discord(env, b, 'PATCH', `/channels/${th.id}`, { flags: th.flags & ~2 });
+    if (r.ok) unpinned.push(th.id);
+  }
+  const pin = await discord(env, b, 'PATCH', `/channels/${t}`, { flags: 2, locked: true, archived: false });
+  if (!pin.ok) throw new Error(`fixar ranking: ${pin.status} ${JSON.stringify(pin.data)}`);
+  await setMeta(env, b, 'ranking_thread', t);
+  await setMeta(env, b, 'ranking_hash', hash(JSON.stringify(msg)));
+  return { t, unpinned };
+}
+
+// ---------- presença: quem está jogando agora ----------
+// O bot não fica conectado ao gateway. No cron ele conecta, pega a lista de quem está online
+// (com o "Jogando ..." de cada um) e desconecta. Precisa da Presence Intent ligada no Developer Portal.
+async function gatewayPresences(env, timeoutMs = 20000) {
+  const res = await fetch('https://gateway.discord.gg/?v=10&encoding=json', { headers: { Upgrade: 'websocket' } });
+  const ws = res.webSocket;
+  if (!ws) throw new Error(`gateway: ${res.status}`);
+  ws.accept();
+  return new Promise((resolve, reject) => {
+    let seq = null, hb = null, done = false;
+    const end = (err, val) => {
+      if (done) return; done = true;
+      clearInterval(hb); clearTimeout(timer);
+      try { ws.close(1000, 'ok'); } catch {}
+      err ? reject(err) : resolve(val);
+    };
+    const timer = setTimeout(() => end(new Error('gateway: sem resposta')), timeoutMs);
+    ws.addEventListener('message', (ev) => {
+      let p;
+      try { p = JSON.parse(typeof ev.data === 'string' ? ev.data : new TextDecoder().decode(ev.data)); } catch { return; }
+      if (p.s != null) seq = p.s;
+      if (p.op === 10) {
+        hb = setInterval(() => { try { ws.send(JSON.stringify({ op: 1, d: seq })); } catch {} }, p.d.heartbeat_interval);
+        ws.send(JSON.stringify({ op: 2, d: {
+          token: env.DISCORD_BOT_TOKEN,
+          intents: (1 << 0) | (1 << 8), // GUILDS + GUILD_PRESENCES
+          large_threshold: 250,
+          properties: { os: 'linux', browser: 'game-census', device: 'game-census' },
+        } }));
+      } else if (p.op === 1) ws.send(JSON.stringify({ op: 1, d: seq }));
+      else if (p.op === 9) end(new Error('gateway: sessão inválida'));
+      else if (p.op === 0 && p.t === 'GUILD_CREATE' && p.d?.id === cfg(env).guild) end(null, p.d.presences ?? []);
+    });
+    ws.addEventListener('close', (ev) => end(new Error(`gateway: fechou ${ev.code}${ev.code === 4014 ? ' (liga a Presence Intent no Developer Portal)' : ''}`)));
+    ws.addEventListener('error', () => end(new Error('gateway: erro na conexão')));
+  });
+}
+
+// Quem aparece "Jogando <jogo da lista PRESENCE_GAMES>" vira ■ têm (origem 'perfil', igual ao que veio do perfil).
+// Não mexe em quem clicou □ Sair nem em marcação manual; só promove ◩ quer → ■ tem.
+async function presenceScan(env, b) {
+  const words = cfg(env).presenceGames;
+  if (!words.length || !b.canFetch(1) || !b.canQuery(2)) return 0;
+  b.useFetch();
+  let presences;
+  try { presences = await gatewayPresences(env); } catch (e) { console.log(String(e)); return 0; }
+  const seen = [];
+  for (const p of presences) {
+    for (const a of p.activities ?? []) {
+      if (a.type !== 0 || !p.user?.id) continue;
+      const n = norm(a.name);
+      const w = words.find((x) => n === x || n.startsWith(x + ' '));
+      if (w) seen.push({ n: w, u: p.user.id });
+    }
+  }
+  if (!seen.length) return 0;
+  const changed = await all(env, b, `
+    INSERT INTO entries (game_id, user_id, status, source, updated_at)
+    SELECT g.id, json_extract(v.value, '$.u'), 'joga', 'perfil', ?2
+    FROM json_each(?1) v JOIN games g ON g.norm = json_extract(v.value, '$.n')
+    WHERE true
+    ON CONFLICT (game_id, user_id) DO UPDATE SET status = 'joga', source = 'perfil', updated_at = excluded.updated_at
+      WHERE entries.status = 'quer' AND entries.source != 'manual'
+    RETURNING game_id`, JSON.stringify(seen), now());
+  if (!changed.length) return 0;
+  await run(env, b, `UPDATE games SET dirty = 1 WHERE thread_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))`,
+    JSON.stringify([...new Set(changed.map((c) => c.game_id))]));
+  return changed.length;
 }
 
 // ---------- multiplayer ou só single player? ----------
@@ -544,6 +722,26 @@ async function cmdCenso(env, it) {
   if (!(perms & 0x20n) && !(perms & 0x8n)) return editOriginal(env, b, it.token, { content: 'Só quem gerencia o servidor.' });
   const sub = it.data.options?.[0]?.name;
   const uid = it.member?.user?.id ?? it.user?.id;
+  if (sub === 'ranking') {
+    await rankingRefresh(env, b); // marca o topo antes de montar o post
+    const { t, unpinned } = await rankingCreate(env, b);
+    await retag(env, b);
+    return editOriginal(env, b, it.token, { content:
+      `Ranking fixado: <#${t}>.` + (unpinned.length ? ` Desafixei ${unpinned.map((x) => `<#${x}>`).join(' ')}.` : '') });
+  }
+  if (sub === 'capas') {
+    // Roda já o que o ciclo faria aos poucos: acha os jogos na loja, busca capas e atualiza os posts.
+    if (!env.SGDB_API_KEY) return editOriginal(env, b, it.token, { content: 'Falta o segredo SGDB_API_KEY (steamgriddb.com → Preferences → API).' });
+    await classify(env, b, 6);
+    const found = await covers(env, b, 12);
+    const updated = await processDirty(env, b);
+    const left = (await first(env, b, `
+      SELECT COUNT(*) AS n FROM games g
+      WHERE g.thread_id IS NOT NULL AND g.image_url IS NULL AND g.steam_appid IS NULL AND (g.img_tried = 0 OR g.looked_up = 0)`)).n;
+    return editOriginal(env, b, it.token, { content:
+      `Procurei capa pra ${found} jogo(s) e atualizei ${updated} post(s).` +
+      (left ? ` Ainda faltam ${left}: roda \`/censo capas\` de novo.` : ' Não falta nenhum.') });
+  }
   const r = await resolveGame(env, b, opt(it.data.options, 'nome')?.value);
   let game = r.game;
   if (!game && r.appid) game = await first(env, b, `SELECT * FROM games WHERE steam_appid = ?`, r.appid);
@@ -676,6 +874,8 @@ async function onButton(env, it, ctx, request) {
   const game = await first(env, b, `SELECT * FROM games WHERE id = ?`, gid);
   if (!game) return json({ type: 6 });
   const rows = await rowsFor(env, b, gid);
+  ctx.waitUntil((async () => { const b2 = new Budget(10, 12); await rankingRefresh(env, b2); await retag(env, b2); })()
+    .catch((e) => console.log(String(e))));
 
   // Post arquivado: responde já e desarquiva/edita por fora.
   if (it.channel?.thread_metadata?.archived) {
@@ -771,7 +971,7 @@ export default {
     return json({ type: 4, data: { flags: 64, content: 'Comando desconhecido.' } });
   },
 
-  // De hora em hora: sincroniza até 3 vínculos vencidos e atualiza/publica posts pendentes.
+  // A cada ciclo (15 min): vê quem está jogando (presença), sincroniza até 3 vínculos vencidos e atualiza/publica posts e o ranking.
   async scheduled(event, env, ctx) {
     const b = new Budget();
     const due = await all(env, b,
@@ -781,6 +981,7 @@ export default {
       if (!b.canFetch(4) || !b.canQuery(8)) break;
       try { await syncUser(env, b, link); } catch (e) { console.log(String(e)); }
     }
+    try { await presenceScan(env, b); } catch (e) { console.log(String(e)); }
     try { await classify(env, b); } catch (e) { console.log(String(e)); }
     try { await covers(env, b); } catch (e) { console.log(String(e)); }
     await processDirty(env, b);

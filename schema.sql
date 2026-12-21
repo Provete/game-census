@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS games (
   dirty       INTEGER NOT NULL DEFAULT 0,     -- 1 = o post precisa ser atualizado
   mp          INTEGER,                        -- NULL = não checado | 1 = multiplayer | 2 = single player com Metacritic | 0 = single player sem Metacritic | -1 = não deu pra saber
   override    INTEGER,                        -- exceção manual: NULL = regra automática | 1 = liberado | 0 = barrado
-  tag_state   TEXT,                           -- tag aplicada no post: 'steam' | 'fora' | NULL
+  tag_state   TEXT,                           -- tags aplicadas no post: 'steam' | 'fora' | '' mais '+top' (NULL = nenhuma)
+  top         INTEGER NOT NULL DEFAULT 0,     -- 1 = está no topo do ranking (ganha a tag de top)
   image_url   TEXT,                           -- capa que não vem da Steam (SteamGridDB ou /censo capa)
   img_tried   INTEGER NOT NULL DEFAULT 0,     -- 1 = já procurou capa no SteamGridDB
   looked_up   INTEGER NOT NULL DEFAULT 0,     -- 1 = já procurou o jogo na loja da Steam
@@ -18,7 +19,8 @@ CREATE TABLE IF NOT EXISTS games (
 );
 
 -- status: joga | quer | fora   (fora = a pessoa clicou em Sair; nada automático sobrescreve)
--- source: manual | perfil | steam   (só linhas 'steam' são apagadas/reescritas pela sincronização)
+-- source: manual | perfil | steam   (só linhas 'steam' são apagadas/reescritas pela sincronização;
+--         'perfil' = veio do Discord: perfil lido no começo ou visto jogando pela presença)
 CREATE TABLE IF NOT EXISTS entries (
   game_id    INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
   user_id    TEXT    NOT NULL,
@@ -36,4 +38,10 @@ CREATE TABLE IF NOT EXISTS steam_links (
   linked_at  INTEGER NOT NULL,
   last_sync  INTEGER NOT NULL DEFAULT 0,
   private    INTEGER NOT NULL DEFAULT 0      -- 1 = perfil/biblioteca da Steam fechada
+);
+
+-- chave/valor do bot (id do post do ranking etc.)
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT
 );
