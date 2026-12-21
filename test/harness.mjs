@@ -81,6 +81,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.endsWith('/users/@me')) return ok({ id: globalThis.oauthUser });
   if (url.endsWith('/users/@me/connections')) return ok([{ type: 'steam', id: globalThis.oauthSteam, name: 'hawker' }]);
   if (url.includes('/guilds/G/members/')) return ok({});
+  if (url.endsWith('/guilds/G')) return ok({ id: 'G', owner_id: 'DONO' });
   return new Response('{}', { status: 404 });
 };
 

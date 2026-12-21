@@ -950,6 +950,39 @@ async function oauthCallback(env, url, ctx) {
 }
 
 // ---------- entrada ----------
+// /ciclo: roda um ciclo na hora. Só o dono do servidor (conferido na API, não só pela permissão do comando).
+async function cmdCiclo(env, it) {
+  const b = new Budget(2, 0);
+  const uid = it.member?.user?.id ?? it.user?.id;
+  const g = await discord(env, b, 'GET', `/guilds/${cfg(env).guild}`);
+  if (!g.ok || g.data.owner_id !== uid) return editOriginal(env, b, it.token, { content: 'Só o dono do servidor.' });
+  const r = await runCycle(env);
+  return editOriginal(env, b, it.token, { content:
+    `Ciclo rodado: ${r.synced} Steam sincronizada(s), ${r.seen} marcação(ões) por presença, ${r.posts} post(s) mexido(s).` +
+    (r.left ? ` Ainda faltam ${r.left} Steam: roda \`/ciclo\` de novo.` : '') });
+}
+
+// Um ciclo completo (o mesmo do cron). Devolve um resumo pro /censo ciclo.
+async function runCycle(env) {
+  const b = new Budget();
+  const due = await all(env, b,
+    `SELECT * FROM steam_links WHERE last_sync < ? ORDER BY last_sync LIMIT 3`,
+    now() - cfg(env).syncEveryHours * 3600);
+  let synced = 0;
+  for (const link of due) {
+    if (!b.canFetch(4) || !b.canQuery(8)) break;
+    try { await syncUser(env, b, link); synced++; } catch (e) { console.log(String(e)); }
+  }
+  let seen = 0;
+  try { seen = await presenceScan(env, b); } catch (e) { console.log(String(e)); }
+  try { await classify(env, b); } catch (e) { console.log(String(e)); }
+  try { await covers(env, b); } catch (e) { console.log(String(e)); }
+  const posts = await processDirty(env, b);
+  let left = null;
+  if (b.canQuery(1)) left = (await first(env, b, `SELECT COUNT(*) AS n FROM steam_links WHERE last_sync < ?`, now() - cfg(env).syncEveryHours * 3600)).n;
+  return { synced, seen, posts, left };
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -982,6 +1015,13 @@ export default {
         }));
         return json({ type: 5, data: { flags: 64 } });
       }
+      if (name === 'ciclo') {
+        ctx.waitUntil(cmdCiclo(env, it).catch(async (e) => {
+          console.log(String(e));
+          await editOriginal(env, new Budget(), it.token, { content: `Falhou: ${String(e.message).slice(0, 300)}` });
+        }));
+        return json({ type: 5, data: { flags: 64 } });
+      }
       if (name === 'jogo' && sub === 'lista') return cmdLista(env, it);
       if (name === 'steam') return cmdSteam(env, it, request, ctx);
       if (name === 'painel-steam') return cmdPainelSteam();
@@ -991,17 +1031,6 @@ export default {
 
   // A cada ciclo (15 min): vê quem está jogando (presença), sincroniza até 3 vínculos vencidos e atualiza/publica posts e o ranking.
   async scheduled(event, env, ctx) {
-    const b = new Budget();
-    const due = await all(env, b,
-      `SELECT * FROM steam_links WHERE last_sync < ? ORDER BY last_sync LIMIT 3`,
-      now() - cfg(env).syncEveryHours * 3600);
-    for (const link of due) {
-      if (!b.canFetch(4) || !b.canQuery(8)) break;
-      try { await syncUser(env, b, link); } catch (e) { console.log(String(e)); }
-    }
-    try { await presenceScan(env, b); } catch (e) { console.log(String(e)); }
-    try { await classify(env, b); } catch (e) { console.log(String(e)); }
-    try { await covers(env, b); } catch (e) { console.log(String(e)); }
-    await processDirty(env, b);
+    await runCycle(env);
   },
 };

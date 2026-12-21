@@ -2,7 +2,7 @@
 
 Bot de Discord que mantém um **censo de quem joga o quê** no servidor: um canal fórum com um post por jogo, um contador de quem tem e de quem quer, e botões para cada pessoa se marcar. Quem vincular a Steam é contado sozinho.
 
-Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC ligado nem de servidor: o bot recebe as interações do Discord por HTTP e só "acorda" quando alguém clica ou usa um comando, além de um ciclo de hora em hora.
+Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC ligado nem de servidor: o bot recebe as interações do Discord por HTTP e só "acorda" quando alguém clica ou usa um comando, além de um ciclo a cada 15 minutos.
 
 ## Como funciona
 
@@ -26,6 +26,7 @@ Roda de graça no **Cloudflare Workers**, com banco **D1**. Não precisa de PC l
 | `/jogo adicionar <nome>` | Cria o post do jogo. O autocomplete sugere jogos da Steam e aceita jogos de fora dela. Se o jogo já existe, aponta para o post. |
 | `/jogo quem <nome>` | Marca todo mundo que tem o jogo, para chamar para jogar. |
 | `/jogo lista` | Os 25 jogos com mais gente. |
+| `/ciclo` | Roda na hora o que o ciclo de 15 minutos faria (útil depois de zerar as sincronizações). Só o dono do servidor: o comando fica escondido de quem não é administrador e o bot confere o dono antes de rodar. |
 | `/steam vincular` | Manda o link de autorização (só para quem pediu). |
 | `/steam sincronizar` | Atualiza a sua Steam agora. |
 | `/steam desvincular` | Tira da contagem tudo que veio da sua Steam. O que você marcou à mão fica. |
@@ -115,7 +116,7 @@ $env:DISCORD_BOT_TOKEN="o token"; node register-commands.mjs <APPLICATION_ID> <G
 $env.DISCORD_BOT_TOKEN = (input -s "token: ")
 node register-commands.mjs <APPLICATION_ID> <GUILD_ID>
 ```
-Tem que sair `200 /jogo /steam /censo /painel-steam`.
+Tem que sair `200 /jogo /steam /censo /ciclo /painel-steam`.
 
 ### 6. Permissões do fórum
 
@@ -155,7 +156,7 @@ Cada execução do Worker pode fazer até 50 chamadas externas e 50 consultas ao
 ```
 node --no-warnings test/run.mjs
 ```
-Roda tudo localmente, com D1, Discord e Steam simulados: assinatura, comandos, botões, OAuth, sincronização e o ciclo de hora em hora.
+Roda tudo localmente, com D1, Discord e Steam simulados: assinatura, comandos, botões, OAuth, sincronização e o ciclo de 15 minutos.
 
 ## Estrutura
 

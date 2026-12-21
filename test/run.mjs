@@ -195,6 +195,12 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = async (u, i) => String(u).startsWith('https://gateway') ? new Response('', { status: 500 }) : realFetch(u, i);
 await cron(); await flush(); globalThis.fetch = realFetch;
 console.log('✓ gateway falhando: cron segue');
+db.prepare(`UPDATE steam_links SET last_sync = 0`).run();
+r = await send({ type: 2, member: { user: { id: 'ADM' }, permissions: '8' }, data: { name: 'ciclo' } }); await flush();
+assert.match(globalThis.lastFollowup.content, /Só o dono/);
+assert.ok(db.prepare(`SELECT COUNT(*) n FROM steam_links WHERE last_sync = 0`).get().n > 0, 'admin que não é dono não roda');
+r = await send({ type: 2, member: { user: { id: 'DONO' }, permissions: '8' }, data: { name: 'ciclo' } }); await flush();
+assert.match(globalThis.lastFollowup.content, /Ciclo rodado: \d+ Steam/); console.log('✓ /ciclo só do dono →', globalThis.lastFollowup.content);
 console.log('\nTUDO OK');
 
 // seed dos perfis + cron publica quem tem 2+ e busca capa

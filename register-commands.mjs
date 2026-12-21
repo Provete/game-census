@@ -38,6 +38,11 @@ const commands = [
     ],
   },
   {
+    // "0": escondido de todo mundo menos administradores; o bot ainda confere se é o dono do servidor
+    name: 'ciclo', description: 'Roda agora um ciclo do bot (Steam vencida, presença, posts e ranking)', contexts: [0],
+    default_member_permissions: '0',
+  },
+  {
     // só aparece pra quem tem "Gerenciar servidor"
     name: 'painel-steam', description: 'Posta neste canal a mensagem fixa com o botão Vincular Steam', contexts: [0],
     default_member_permissions: '32',
